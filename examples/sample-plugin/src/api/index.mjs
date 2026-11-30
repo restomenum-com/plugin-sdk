@@ -7,15 +7,20 @@ import { listOpenPackets } from './packets/listOpenPackets.mjs';
 import { getPacket } from './packets/getPacket.mjs';
 import { createPacket } from './packets/createPacket.mjs';
 import { updatePacket } from './packets/updatePacket.mjs';
-import { updatePacketOrders } from './packets/updatePacketOrders.mjs';
 import { updatePacketPayments } from './packets/updatePacketPayments.mjs';
+import { reportPaymentStatus } from './payments/reportPaymentStatus.mjs';
+import { issueEnrollmentCode, listOwnConnectors, revokeConnector } from './connectors/manageConnectors.mjs';
 
 import { listOpenTables } from './tables/listOpenTables.mjs';
 import { getTable } from './tables/getTable.mjs';
 import { getTableLayout } from './tables/getTableLayout.mjs';
 import { createTable, openTableFromLayout } from './tables/createTable.mjs';
-import { updateTableOrders } from './tables/updateTableOrders.mjs';
 import { updateTablePayments } from './tables/updateTablePayments.mjs';
+
+// Satır işlemleri — paket ve masa AYNI modül (kind: 'packet' | 'table').
+import { addLines, setLineQuantity, removeLines, quantitySteps, retryPending } from './lines/saleLines.mjs';
+// Satış kilidi — paket ve masa AYNI modül (kind: 'packet' | 'table'); SDK 4.2.0+ (sale.reopen 4.3.0+).
+import { lockAfterDocument, unlockDocument } from './saleLock/saleLock.mjs';
 
 import { listProducts } from './products/listProducts.mjs';
 import { getProduct } from './products/getProduct.mjs';
@@ -59,8 +64,12 @@ import { signReceipt } from './fiscal/signReceipt.mjs';
 import { reportInvoiceStatus } from './invoice/reportInvoiceStatus.mjs';
 
 export const api = {
-  packets: { listOpenPackets, getPacket, createPacket, updatePacket, updatePacketOrders, updatePacketPayments },
-  tables: { listOpenTables, getTable, getTableLayout, createTable, openTableFromLayout, updateTableOrders, updateTablePayments },
+  packets: { listOpenPackets, getPacket, createPacket, updatePacket, updatePacketPayments },
+  payments: { reportPaymentStatus },
+  connectors: { issueEnrollmentCode, listOwnConnectors, revokeConnector },
+  tables: { listOpenTables, getTable, getTableLayout, createTable, openTableFromLayout, updateTablePayments },
+  lines: { addLines, setLineQuantity, removeLines, quantitySteps, retryPending }, // client, 'packet'|'table', id, …
+  saleLock: { lockAfterDocument, unlockDocument }, // client, 'packet'|'table', { id, uuid }, documentNo, …
   products: { listProducts, getProduct, createProduct, updateProduct, deleteProduct },
   categories: { listCategories, getCategory, createCategory, updateCategory, deleteCategory },
   paymentMethods: { listPaymentMethods, createPaymentMethod, updatePaymentMethod, deletePaymentMethod },

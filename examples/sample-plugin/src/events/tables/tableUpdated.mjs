@@ -1,4 +1,4 @@
-// table.updated — Açık dine-in masa hesabında kalem veya ödeme değişti (canlı).
+// table.updated — Açık dine-in masa hesabında kalem veya ödeme değişti.
 //
 // ⚠️ SATIR DÜZEYİNDE AYRI OLAY YOKTUR: kalem ekleme/düzenleme/iptal, satır indirimi, kuver değişikliği,
 // ödeme alma ve iptali, masa taşıma/bölme ve ÖKC senkronu HEPSİ bu tek olayla bildirilir.
@@ -6,8 +6,9 @@
 // envelope.actor (zarfta — data'nın DIŞINDA): { type: "staff"|"plugin"|"system", userId?, role?, pluginId? }.
 //   OPSİYONELDİR: alan yoksa kaynak BİLİNMİYORDUR → "personel" VARSAYMA.
 //   ⚠️ GÜVEN: pluginId DOĞRULANMIŞ; userId/role DOĞRULANMAZ (kasada PIN ile seçilir) → denetim izi
-//   olarak yaz, YETKİ KARARINDA KULLANMA. Mali/kasa atamasında envelope.origin.deviceId tercih edilir
-//   (doğrulanmış token kimliği; "hesap" kimliğidir, terminal DEĞİL — aynı hesap çok cihazda açık olabilir).
+//   olarak yaz, YETKİ KARARINDA KULLANMA. ⚠️ envelope.origin (deviceId) SÖZLEŞMEDEN ÇIKTI — platform
+//   GÖNDERMİYOR (eski sürümlerde "mali atıfta bunu tercih et" yazıyordu; artık geçersiz). Kasa/terminal
+//   kimliği TÜKETİCİNİN BEYANIDIR (fiscal.de → registerId), eşleme eklentinin kendi ayarlarındadır.
 // envelope.data: { tableId, tableName, docNo, type("dine_in"), desing, location, personCount,
 //   currency("TRY"), amountExponent(2), orders[], cancels[], payments[], total, paid, totalDiscount,
 //   changed, lineChanges[] }.

@@ -1,5 +1,5 @@
 // src/events/paymentMethods/paymentMethodUpdated.mjs
-// payment_method.updated — Ödeme yöntemi tanımı güncellendi (canlı). data = yöntemin GÜNCEL hâli (diff değil, tam snapshot).
+// payment_method.updated — Ödeme yöntemi tanımı güncellendi. data = yöntemin GÜNCEL hâli (diff değil, tam snapshot).
 // envelope.data (gerçek): { id, title, description, cash(bool), noreport(bool) }. created ile aynı şekil, yalnız type farklı.
 // Önerilen scope: payment_methods:read. data yalnız bu scope onaylıysa dolu; yoksa {}.
 export async function onPaymentMethodUpdated(envelope, ctx = {}) {

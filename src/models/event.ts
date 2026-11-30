@@ -36,8 +36,10 @@ export type ActorRole = (typeof ACTOR_ROLES)[number];
  * - `pluginId` → **doğrulanmış** (imzalı çağrıdan gelir).
  * - `userId` / `role` → **DOĞRULANMAZ.** Personel kasada PIN ile seçilir; backend bunu
  *   doğrulamaz. Yetkilendirme kararı verirken bunlara **güvenme**.
- * - Mali/kasa ataması gibi kararlarda {@link Origin.deviceId} tercih edilir (doğrulanmış token
- *   kimliği) — `userId` daha ayrıntılıdır (kim), `deviceId` daha güvenilirdir (nerede).
+ * - ⚠️ Mali/kasa ataması için **{@link Origin.deviceId}'yi TEMEL ALMAYIN** — alan sözleşmeden
+ *   çıkarıldı, platform artık göndermiyor (bkz. {@link Origin}). Personel kimliği burada
+ *   (`userId`, doğrulanmaz); **cihaz/kasa kimliği tüketicinin kendi beyanıdır**
+ *   (`fiscal.de` → `registerId`) ve eşleme eklentinin kendi ayarlarında tutulur.
  *
  * Ad, e-posta ve ham yetki listesi zarfta **yoktur**; `userId` opaktır. Bir kişiye çözmek
  * `GET /users/get` gerektirir (`users:read` + rıza).
@@ -58,13 +60,22 @@ export interface Actor {
 /**
  * İşlemin NEREDEN geldiği — zarfta, `data`'nın **DIŞINDA**.
  *
- * `deviceId` **oturum açmış cihaz hesabının** kimliğidir ve ✅ **doğrulanmış** token kimliğidir →
- * mali atıfta (kasa/terminal ataması) `actor.userId` yerine **bunu tercih et**.
+ * @deprecated **SÖZLEŞMEDEN ÇIKARILDI — platform bu alanı GÖNDERMİYOR** (19 Ağustos 2026). Tip
+ * yalnız derlemeleri kırmamak için duruyor ve bir sonraki majör sürümde kaldırılacak; **yeni kod
+ * `origin`'e dayanmasın.** Gelmeyen bir alandan mali atıf kurmak sessiz `undefined` değil,
+ * **yanlış kasa kimliği** demektir (Almanya'da `Z_KASSE_ID` yasal bir beyandır).
  *
- * ⚠️ Alan adı bilerek `terminalId` **değildir**: bu bir **hesap** kimliğidir, aynı hesap birden
- * çok cihazda açık olabilir.
+ * **Yerine ne kullanılır:**
+ * - **Kim** → `actor.userId` (zarfta; ⚠️ doğrulanmaz, denetim izi olarak yaz).
+ * - **Hangi kasa/terminal** → **tüketicinin kendi beyanı**: `fiscal.de` çağrısında `registerId`.
+ *   Personel/cihaz → kasa eşlemesi **eklentinin kendi ayarlarındadır**, platformdan türetilmez.
+ *
+ * ℹ️ Alan yayındayken de kasa atfı için zayıf bir temeldi: `deviceId` bir **hesap** kimliğiydi
+ * (`terminalId` değil) — aynı hesap birden çok cihazda açık olabiliyordu ve sahada aynı ortak
+ * hesap birden çok tablette aynı değeri taşıyordu.
  */
 export interface Origin {
+  /** @deprecated Platform göndermiyor — bkz. {@link Origin}. */
   deviceId?: string;
 }
 
@@ -142,13 +153,18 @@ export interface MovedTo {
 /**
  * Geri açılan satışın **kapanış** kaydına bağı.
  *
- * `saleId` **kapanış kaydının** kimliğidir → storno edeceğin kaydı bununla bul. ⏳ Masada kapanış
+ * `saleId` **kapanış kaydının** kimliğidir → storno edeceğin kaydı bununla bul. Masada kapanış
  * olayının **`uuid`**'siyle eşleşir, `tableId`'siyle **değil** (o alan masa slug'ı oldu); pakette
  * `packet.closed`'ın `packetId`'si ile birebir aynıdır. Alan `null` ise zincir çözülemedi: hesabı yeni
  * bir açık hesap gibi ele al ama **hiçbir** kapanmış kaydı storno etme (hangisi olduğunu bilmiyorsun).
  */
 export interface ReopenedFrom {
   saleId: string;
+  /**
+   * **Önceki kapanışın** belge numarası — yerine geçen fişe atıf basmak için budur ("… nolu belge
+   * yerine"). ⚠️ Satış yeniden kapanınca sayaçtan **başka** bir numara alır: `docNo` satış kimliği
+   * değildir, kimlik `saleId`/`uuid`'dir.
+   */
   docNo?: number;
   /** Orijinal kapanış anı (epoch ms). */
   closedAt?: number;
@@ -244,7 +260,7 @@ export const PACKET_STATUSES = ['none', 'Approved', 'Ready', 'OnDelivery', 'Deli
 export type PacketStatus = (typeof PACKET_STATUSES)[number];
 
 /**
- * `packet.status_changed` — ⏳ **YENİ OLAY (sandbox'ta canlı, production'a dağıtılmadı).**
+ * `packet.status_changed` — **YENİ OLAY.**
  * Paketin **teslimat statüsü** değişti.
  *
  * **Neden ayrı olay:** statü, kuryeden müşteri bildirimine kadar `packet.updated`'tan **farklı bir
@@ -306,7 +322,7 @@ export const CLOSE_ABORT_REASONS = [
 export type CloseAbortReason = (typeof CLOSE_ABORT_REASONS)[number];
 
 /**
- * `table.close_aborted` — ⏳ **SANDBOX'ta yayında, PRODUCTION'a çıkmadı.**
+ * `table.close_aborted`.
  *
  * **Onayladın, imzaladın, kapanış yine de düştü.** Gate akışında eklenti ÖNCE sorulur, kapanış SONRA
  * yürütülür; mali bir eklenti `allow` dediği anda fişi imzalamış olabilir. İki adım arasında masaya
@@ -320,12 +336,31 @@ export type CloseAbortReason = (typeof CLOSE_ABORT_REASONS)[number];
  * ⚠️ **İptal, kapanışın tersi DEĞİLDİR:** satış hattı **sürer** — aynı `sequenceScope`, `sequence`
  * **artmadan**. Defterini kapatma, aynı satışın devamını bekle.
  *
- * ⚠️ **Paket karşılığı YOK:** bugün yalnız `table.close_aborted` yayınlanıyor (simetrik paket olayı
- * henüz eklenmedi).
+ * ℹ️ **Paket karşılığı da yayınlanıyor:** {@link PacketCloseAbortedPayload} (`packet.close_aborted`) —
+ * **birebir aynı sözleşme**, yalnız gövde paket şeklindedir.
  *
  * Gövde `table.updated` ile **aynı kanonik şekildir** (kapanış denemesi anındaki son hâl) + `abortReason`.
  */
 export interface TableCloseAbortedPayload extends TableAccountBase {
+  /** Kapanışın düşme sebebi (bkz. {@link CLOSE_ABORT_REASONS}); tanımadığın değeri de iptal say. */
+  abortReason?: CloseAbortReason | string;
+}
+
+/**
+ * `packet.close_aborted`.
+ *
+ * {@link TableCloseAbortedPayload}'ın **paket karşılığı**: aynı gerekçe, aynı kurallar, aynı
+ * `abortReason` sözlüğü — tek fark gövdenin **paket şekli** olmasıdır (`packet.updated` ile aynı
+ * kanonik şekil + `abortReason`).
+ *
+ * **Onayladın, imzaladın, kapanış yine de düştü:** `packet.close` gate'inde `allow` dedikten sonra
+ * pakete kalem/ödeme eklenirse kapanış ön koşulu bozulur ve reddedilir → imzaladığın fişin karşılığı
+ * kalmaz. Bu olayı gördüğün anda **kestiğin fişi storno et**.
+ *
+ * ⚠️ Yalnız **gate gerçekten çalıştıysa** yayınlanır · **iptal, kapanışın tersi değildir**: satış hattı
+ * sürer (aynı `sequenceScope`, `sequence` **artmadan**) → defterini kapatma.
+ */
+export interface PacketCloseAbortedPayload extends PacketAccountBase {
   /** Kapanışın düşme sebebi (bkz. {@link CLOSE_ABORT_REASONS}); tanımadığın değeri de iptal say. */
   abortReason?: CloseAbortReason | string;
 }
@@ -342,12 +377,12 @@ export interface TableCloseAbortedPayload extends TableAccountBase {
  * yeniden kapanınca yeni bir kayıt gelir; burada satış **geri gelmez**.
  *
  * Zincir: {@link ClosedSaleDeletedPayload.saleId} **kapanış kaydının** kimliğidir — storno edeceğin
- * kaydı bununla bul. ⏳ Masada artık kapanış olayının **`uuid`**'siyle eşleşir, `tableId`'siyle
+ * kaydı bununla bul. Masada artık kapanış olayının **`uuid`**'siyle eşleşir, `tableId`'siyle
  * **değil** (o alan masa slug'ı oldu); pakette `packet.closed`'ın `packetId`'si ile birebir aynıdır.
  */
 export interface ClosedSaleDeletedPayload {
   /**
-   * Silinen satışın kimliği = **kapanış kaydının** kimliği. ⏳ Masada kapanış olayının `uuid`'si,
+   * Silinen satışın kimliği = **kapanış kaydının** kimliği. Masada kapanış olayının `uuid`'si,
    * pakette `packet.closed`'ın `packetId`'si ile eşleşir.
    */
   saleId: string;

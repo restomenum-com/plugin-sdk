@@ -1,4 +1,4 @@
-// user.updated — Personel (staff) düzenlendi (canlı). Güncel hâl gönderilir (diff değil).
+// user.updated — Personel (staff) düzenlendi. Güncel hâl gönderilir (diff değil).
 // envelope.data (gerçek): { id, name?(PII) } — id her zaman; name yalnız users:read + tenant consent ile dolu.
 //   consent yoksa name kırpılır → { id }; users:read scope hiç yoksa data boş → {}.
 // Şekil user.created ile aynı; yalnız type farklı (personelin güncel adı/kaydı).

@@ -37,6 +37,15 @@ export function makeConnectRoute({ installStore, restomenumBase, clientId, clien
 
     // Kurulumu ORTAMIYLA BİRLİKTE sakla — anahtar tenantId + environment (aynı tenant iki ortamda
     // kurulu olabilir; secret'lar ayrıdır, biri diğerinin üzerine yazılmamalı).
+    // Token yanıtı da `environment` taşır (install.environment) ve KOŞULSUZ gelir. İkisi aynı
+    // kaynaktan türer (platformun ortam ayarı) → SAPMAMALI. Saparsa bu bir PLATFORM hatasıdır,
+    // entegrasyon hatası değil: kurulumu yanlış ortama yazmak sandbox credential'ıyla production
+    // trafiği çalışıyormuş gibi gösterir ve ancak gerçek bir tahsilat bozulunca fark edilir.
+    if (install.environment !== environment) {
+      throw new Error(
+        `ortam uyuşmazlığı (platform hatası): /connect=${environment} · token yanıtı=${install.environment}`,
+      );
+    }
     installStore.save({ ...install, environment });
     console.log(`✓ kuruldu: tenant=${install.tenantId} env=${environment} scopes=${install.scopes.join(',')}`);
 

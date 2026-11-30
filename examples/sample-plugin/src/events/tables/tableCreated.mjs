@@ -1,9 +1,9 @@
-// table.created — Masa açıldı (canlı). Gerçek dine-in masa açılışı; müşterisiz masa açılışında tetiklenir
+// table.created — Masa açıldı. Gerçek dine-in masa açılışı; müşterisiz masa açılışında tetiklenir
 // (müşteri atanmış açılış packet.created'tır). Masa taşıma/dönüşümde TETİKLENMEZ.
 // envelope.data (gerçek): { tableId, tableName, docNo, desing(bölüm/salon), location, personCount,
 //   customer(çoğu masada null; varsa PII), orders[], total, paid, totalDiscount }.
 // orders[] = paket/masa ile AYNI kanonik satır şekli: { id, title, quantity, options[]{ id, title, price }, extra, discount, note, lineTotalDecimal }.
-// SATIR KİMLİĞİ + KORELASYON ALANLARI: orders[].lineId (= id; eskide null) ·
+// SATIR KİMLİĞİ + KORELASYON ALANLARI: orders[].lineId (= id; HER satırda dolu) · orders[].productId ·
 //   orders[].metadata (yoksa null) · satış düzeyi type — MASA'da DAİMA "dine_in" (türetilir).
 //   metadata = YAZAR DAMGALI [{ key, value, by }] DİZİSİ (düz map DEĞİL) → kendi öğelerini `by` ile AYIKLA.
 //   Görünürlük: orders:read YETERLİ, müşteri-PII rızası GEREKMEZ ve alan push gövdesinden SİLİNMEZ.

@@ -1,4 +1,4 @@
-// ingredient.updated — Malzeme güncellendi (canlı). Tam güncel snapshot gelir (diff değil; eski değer taşımaz).
+// ingredient.updated — Malzeme güncellendi. Tam güncel snapshot gelir (diff değil; eski değer taşımaz).
 // envelope.data (gerçek): { id, title, unit, stock, alert, tax }
 //   stock = güncel TOPLAM stok (envanter hareketleri burada yansır); alert = düşük-stok eşiği.
 // Sızıntı önlemi: ort (maliyet), stocks (depo kırılımı), storages DÖNMEZ — yalnız toplam stock.

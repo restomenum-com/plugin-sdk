@@ -44,7 +44,8 @@ export async function sendMessage(client, to, text, idempotencyKey) {
  * şablonuna eşler → tenant sağlayıcı değiştirse de bu kod değişmez.
  *
  * Geçerli id'ler + beklenen params: SDK `MESSAGE_TEMPLATES` / `messageTemplateFields(id)`.
- * ⏳ Relay doğrulaması runtime'a geçene kadar sözlük "yakında" statüsündedir.
+ * Relay kuralı: sağlayıcı şablon beyan ettiyse, beyanında olmayan sözlük id'si 400 `plugin.messaging.templateUnsupported` alır; sağlayıcı çağrılmaz.
+ * Beyan yoksa ya da id sözlük dışıysa istek geçer.
  *
  * @example sendTemplate(client, { customerId }, 'order.on_way', { customerName: 'Ada', etaMinutes: 15 }, 'tr', key)
  */

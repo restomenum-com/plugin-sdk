@@ -11,7 +11,7 @@
 //
 // ⚠️ SIRA YOKTUR: sequence SATIŞ düzeyindedir. Tek bir mutasyondan çıkan tüm girdiler AYNI
 // sequence'a aittir; aralarından zamansal sıra ÇIKARMA.
-import { isKnownLineChangeOp } from '@restomenum/plugin-sdk';
+import { isKnownLineChangeOp, shouldReverse } from '@restomenum/plugin-sdk';
 
 /**
  * Satır deltasını gezer ve her girdi için MALİ KARARI üretir (bu örnek yalnız loglar).
@@ -25,6 +25,10 @@ export function describeLineChanges(data, log) {
   log?.(`  satır deltası: ${changes.length} girdi (kaynak DEĞİL — orders[] tam durumu esas)`);
 
   for (const change of changes) {
+    // Tek soru, tek yanıt: bu girdi storno gerektiriyor mu? (removed/deleted + cancelled → evet;
+    // updated — KISMİ DEVİR dahil — ve created → hayır.) Aşağıdaki switch kararı AYRINTILANDIRIR.
+    if (shouldReverse(change)) log?.(`    → shouldReverse: STORNO gerekiyor (${change.op})`);
+
     // Sözlük İLERİDE GENİŞLEYEBİLİR → tanımadığın girdiyi ATLA, bloğun tamamını atma.
     if (!isKnownLineChangeOp(change.op)) {
       log?.(`    ${change.op}: bilinmeyen op → atlandı (tam durumdan yakınsa)`);
@@ -48,14 +52,29 @@ export function describeLineChanges(data, log) {
         // ledger.open(change.after) | ledger.continue(change)
         break;
       }
-      case 'updated':
+      case 'updated': {
         // before → after farkı kaydedilir. İkisi de orders[] satırıyla AYNI şekildedir.
         log?.(
           `    updated ${change.lineId}: adet ${change.before?.quantity} → ${change.after?.quantity}` +
             (change.after?.amounts ? ` · brüt ${change.before?.amounts?.gross} → ${change.after.amounts.gross}` : ''),
         );
+        // ⚠️ ADET DÜŞÜŞÜ HER ZAMAN İPTAL DEĞİLDİR — KISMİ DEVİR bu daldan gelir:
+        //    satır satışta KALIR (adedi düşer) ve girdi movedTo + movedQuantity taşır.
+        //    Yalnız "op === 'removed'" kuralına bakan tüketici bunu "iptal edildi" okur (saha hatası).
+        if (change.movedTo) {
+          const qty = change.movedQuantity;
+          log?.(
+            `      ↳ KISMİ DEVİR → ${change.movedTo.type}:${change.movedTo.id}` +
+              (typeof qty === 'number'
+                ? ` · ${qty} adet DEVREDİLDİ (storno YOK; hedefte created+movedFrom ile karşılanır)`
+                : ' · movedQuantity YOK (aynı yazımda iptal de var) → düşüşün TAMAMINI iptal SAYMA,' +
+                  ' storno tutarını cancelled girdisinin quantity\'sinden oku'),
+          );
+          // ledger.transfer(change.lineId, change.movedTo, qty)
+        }
         // ledger.adjust(change.before, change.after)
         break;
+      }
       case 'cancelled':
         // ⚠️ ADET KAPSAMLI: quantity İPTAL EDİLEN adettir; aynı lineId azaltılmış adetle orders[]'da
         // HÂLÂ AKTİF olabilir → satırı KOMPLE SİLME, negatif kaydı yalnız bu adet kadar yaz.

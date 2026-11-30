@@ -1,9 +1,19 @@
 // Paket/masa kanonik şekli — packets/get, packets/open, tables/get ve packet.created `data` aynı aileyi taşır.
 // Sözleşme EKLEMELİ (additive) genişler: bilinmeyen alan = yok say (index signature ile ileriye dönük uyum).
-import type { LineMetadataInput, LineMetadataItem } from './common.js';
 import type { CartLine } from './cart.js';
 import type { CancelledLine } from './event.js';
-import type { LineAmounts } from './amounts.js';
+import type { SaleLock } from './saleLock/saleLock.js';
+import type { OrderLine, PaymentLine, PaymentWriteLine } from './saleLines.js';
+
+// 500 satır sınırı için konu bazlı bölündü; dışa aktarımlar bu dosyadan AYNEN sürer (mevcut
+// `./models/packet.js` importları kırılmaz):
+//   satır şekilleri (sipariş/ödeme satırı) → saleLines.ts
+//   ödeme terminali + cihazlar (sağlayıcı yüzeyi) → paymentTerminal.ts
+export type { OrderOption, OrderLine, PaymentWriteLine, PaymentLine } from './saleLines.js';
+export type {
+  PaymentStatus, PaymentAttemptState, PaymentStatusInput, PaymentStatusResult,
+  ConnectorCodeResult, ConnectorStatus, Connector, RevokeConnectorInput, ConnectorRevokeResult,
+} from './paymentTerminal.js';
 
 /**
  * Satışın **tüketim biçimi** — yerinde mi tüketildi, gel-al mı, adrese mi gitti.
@@ -23,229 +33,6 @@ import type { LineAmounts } from './amounts.js';
 export const SALE_TYPES = ['dine_in', 'takeaway', 'delivery'] as const;
 /** `dine_in` (yerinde tüketim) · `takeaway` (gel-al) · `delivery` (adrese teslim). */
 export type SaleType = (typeof SALE_TYPES)[number];
-
-/**
- * Sipariş satırında **seçilmiş** bir ürün seçeneği (okuma şekli).
- *
- * Yazarken seçeneği `{ id }`, `{ title }` ya da düz string ile **beyan edersin**; okurken platform
- * her zaman bu üç alanı birden döndürür — fiyat **katalogtan** çözülür (bkz. {@link CartOptionInput}).
- *
- * Aynı şekil TÜM okuma yüzeylerinde geçerlidir: `packets/get` · `tables/get` ·
- * `packet.*` / `table.*` olayları (`created`/`updated`/`closed`/`deleted`/`reopened`/`closed_deleted`) ·
- * `packet.cancelled` · `customer.order_added` · hook `includeData` gövdesi · callback servisi ·
- * ve iptal listesi `cancels[]`.
- */
-export interface OrderOption {
-  /** Katalogdaki seçenek kimliği (`products/get` → `options[].choices[].id`). */
-  id: string;
-  /** Seçenek adı (örn. `"Ekstra Peynir"`). */
-  title: string;
-  /**
-   * Katalogtan okunan birim fiyat (**ONDALIK** — `amounts` gibi minor unit DEĞİL). **Platform
-   * belirler** — yazarken beyan edilemez. Satır toplamına platformca dahildir; `lineTotalDecimal` üzerine
-   * ayrıca ekleme yapma.
-   */
-  price: number;
-  /**
-   * Seçeneğin **dondurulmuş** KDV oranı (%) — yazım anında sabitlenir, menü sonradan değişse bile
-   * geçmiş satış sabit kalır.
-   *
-   * `null` = **dondurulmamış**: o seçenek satırın `vatRate`'ini kullanır ve karışık oran **iddia
-   * edilmez**. Eski satırlarda ve entegrasyon kanallarının açtığı paketlerde `null` gelir (oran
-   * dondurma yalnız panel `addOrder` ve eklenti sepet uçlarında yapılır).
-   *
-   * Satırdaki bir seçenek ürünün oranından **farklı** bir orana sahipse satır karışık oranlıdır →
-   * {@link LineAmounts.perVat} kova kırılımı gelir.
-   */
-  vatRate?: number | null;
-  /** İleriye dönük (additive) alanlar — tanımadığın alanı yok say. */
-  [extra: string]: unknown;
-}
-
-// Sipariş kalemi (cart satırı).
-export interface OrderLine {
-  /** Satır kimliği — okuma yanıtında `lineId` ile AYNI değerdir (yazma/okuma simetrisi). */
-  id: string;
-  /**
-   * **Kalıcı satır kimliği** — yazmada gönderdiğin `CartLine.lineId`; göndermediysen platform üretir.
-   * Bu sürümden önce yazılmış ya da panelden girilmiş satırlarda `null` döner ("bilinmiyor"); kimlik
-   * **uydurulmaz**.
-   */
-  lineId?: string | null;
-  /**
-   * Yazmada iliştirilen opak korelasyon alanı — **yazar damgalı `{ key, value, by }` dizisi**
-   * (bkz. {@link LineMetadataItem}); alan hiç yazılmamışsa `null`. Kendi öğelerini `by` ile ayıkla:
-   * aynı satırda başka eklentilerin öğeleri de bulunur.
-   *
-   * **Görünürlük:** tenant içi korelasyon verisidir → `orders:read` **yeterlidir**, müşteri-PII rızası
-   * **gerekmez** ve alan push kanallarında (webhook fan-out'u, hook çağrısı) **silinmez**. `note` /
-   * `paymentNote` / iptal `reason` bu kapsamda değildir — onlar rıza kapısında kalır.
-   */
-  metadata?: LineMetadataItem[] | null;
-  title: string;
-  /**
-   * Adet. ⏳ **Tip garantisi (sandbox'ta yayında, production'a çıkmadı):** her zaman **sonlu bir
-   * sayıdır** — string değerler ayrıştırılır (**virgül** ondalık ayırıcı toleranslı), boş/çözülemeyen
-   * değer ve **eksik alan `1`'e** düşer (payload'dan **düşmez**), açık `0` **korunur**.
-   *
-   * ℹ️ Fallback neden `1`? Aynı satırın `lineTotalDecimal`'ı eksik adedi **1** kabul ederek
-   * hesaplanır; `0` deseydik gövde kendini yalanlardı (`{ quantity: 0, lineTotalDecimal: 100 }`). **Yuvarlama yapılmaz**
-   * — `quantity` para değildir, kilo bazlı satır ikiden fazla ondalık taşıyabilir.
-   */
-  quantity: number;
-  /**
-   * Seçilen seçenekler — **tipli nesne dizisi** (bkz. {@link OrderOption}).
-   *
-   * ⚠️ **KIRICI DEĞİŞİKLİK:** bu alan eskiden `string[]` (yalnız adlar) idi; artık her öğe
-   * `{ id, title, price }` taşır. Yalnız ad gerekiyorsa `options.map(o => o.title)` yaz.
-   * Seçenek fiyatı satır toplamına platformca dahil edilir — `lineTotalDecimal`'a elle EKLEME.
-   */
-  options?: OrderOption[];
-  /**
-   * Satır ekstrası — **ONDALIK**.
-   *
-   * ⚠️ **KIRICI (⏳ sandbox'ta canlı, production'a dağıtılmadı): alan `extra` → `extraDecimal`.**
-   * Satır düzeyinde **aynı ad iki farklı para ölçeğinde** yaşıyordu (`extra` ondalık,
-   * `amounts.extra` minor unit) ve hangisinin hangi ölçekte olduğunu söyleyen bir alan yoktu:
-   * kökteki `amountExponent: 2`'yi görüp satırdaki `discount`'ı 100'e bölen entegratör
-   * 12,60 ₺ yerine 0,126 ₺ yazardı — ve mali tüketici satırı **imzaladığı** için sapma geri
-   * alınamazdı. **Eski adlar kaldırıldı**; `amounts` minor unit'in **tek otoritesidir**.
-   *
-   * ⏳ **Tip garantisi:** her zaman sonlu bir sayı; string ayrıştırılır (virgül toleranslı),
-   * boş/çözülemeyen değer ve eksik alan **`0`**'a düşer (alan payload'dan **düşmez**).
-   */
-  extraDecimal?: number;
-  /** Satır indirimi — **ONDALIK**. ⚠️ Eski adı `discount` (bkz. {@link OrderLine.extraDecimal}). */
-  discountDecimal?: number;
-  note?: string;
-  /**
-   * Satır toplamı (Restomenum hesaplar) — **ONDALIK**. Minor-unit karşılığı: `amounts.gross`.
-   *
-   * ⚠️ **KIRICI:** eski adı `lineTotal` (bkz. {@link OrderLine.extraDecimal}).
-   *
-   * ⏳ **Kapanış kaydında da mühürlenir:** kapanan satışın kaydındaki (`closedTables`) kalemler artık
-   * **kapanış anındaki** tutarı taşır (sonradan hesaplanmaz). **İleriye dönük alandır** — daha önce
-   * kapanmış kayıtlarda **yoktur** ve geriye dönük doldurulamaz.
-   */
-  lineTotalDecimal: number;
-  /**
-   * Satırın KDV oranı (%) — ürünün oranından dondurulur. `amounts.perVat` YOKKEN satırın tek oranı
-   * budur; `options[].vatRate: null` gören seçenekler de bu orana düşer.
-   */
-  vatRate?: number;
-  /**
-   * Satır tutarlarının **tamsayı minor unit** kırılımı (bkz. {@link LineAmounts}) — `base`, `options`,
-   * `extra`, `discount`, `timer`, `gross`, `net`, `vat` (+ karışık oranlı satırda `perVat[]`).
-   *
-   * Belgedeki `amountExponent` **yalnız bu blok** için geçerlidir; `lineTotalDecimal`/`extraDecimal`/
-   * `discountDecimal`/`options[].price` ondalık kalmaya devam eder (adlarındaki `Decimal` soneki
-   * bunu görünür kılar). Tenant'ın para birimi çözülemezse ya da satırın
-   * verisi bozuksa alan **hiç gelmez** → ondalık alanlara geri düş.
-   */
-  amounts?: LineAmounts;
-  /**
-   * Tam ürün objesi — yalnız bazı kanallarda (entegrasyon / ileri tarihli sipariş) eklenir;
-   * manuel pakette gelmez. En az `title` taşır.
-   */
-  product?: { title?: string; [extra: string]: unknown };
-  /** İleriye dönük (additive) alanlar — tanımadığın alanı yok say. */
-  [extra: string]: unknown;
-}
-
-/**
- * Ödeme satırı — `packets/get`, `tables/get` ve `packet.created` `data`'sında **BİREBİR AYNI** allowlist
- * ile döner (runtime tek kaynak: `mapPayments`). İç alanlar (`created` = personel adı/uid, `log`,
- * `description`, satır id'si) **DÖNMEZ**.
- */
-/**
- * Ödeme satırı — **YAZMA** şekli. Okuma şeklinden ({@link PaymentLine}) FARKLIDIR: alan adları
- * `id`/`price`, ve `cash` gönderilmez (yöntem tanımından türetilir).
- *
- * DÖRT yazma ucunun ORTAK şeması: `packets/create` ve `tables/create` ödemeyi **açılışla birlikte**
- * alır (ikisinde de opsiyonel, ≤20 satır); sonradan değiştirmek için `packets/update-payments` /
- * `tables/update-payments` — bunlar listeyi **tamamen değiştirir**.
- *
- * ⚠️ `id` tenant'ın GERÇEK ödeme yöntemi id'si olmalı (`payment-methods/list`) — uydurma id
- * `unknown_payment_method`, tenantta hiç yöntem tanımlı değilse `no_payment_methods_configured`
- * ile **400** alır. Tek istisna: `isDiscount: true` satırlar doğrulamadan muaftır (markalı platform
- * indirimi) ve o satırlarda `title` ZORUNLUDUR.
- *
- * `paid` sunucuda toplanır; **`paid > total` → 400**. Ödeme doğrulaması `docNo` tüketiminden ÖNCE
- * koşar — hatalı istek fiş numarası yakmaz. `paid == total` olsa bile hesap **kapanmaz** (kapanış
- * çekirdek akıştadır).
- */
-export interface PaymentWriteLine {
-  /**
-   * Tenant'ın ödeme **YÖNTEMİ** id'si (`payment-methods/list`). İndirim satırlarında serbest.
-   *
-   * ⚠️ **Satır kimliği DEĞİLDİR.** Bu alan ödeme *yönteminin* kimliğidir (nakit/kart tanımı) ve yerli
-   * akışlarda satır uuid'si de taşıyabilir — polimorfiktir. Kalıcı satır kimliği ayrı `lineId`
-   * alanındadır; `id`'nin anlamı değişmedi.
-   */
-  id: string;
-  /** Satır tutarı (ana birim, ör. 10.75). Yalnız `price > 0` satırlar saklanır. */
-  price: number;
-  /**
-   * **Kararlı satır kimliği** — `CartLine.lineId` ile AYNI kurallar (**8–64** karakter, saf rakam
-   * REDDEDİLİR, alfanümerik
-   * başlar, `A-Z a-z 0-9 . _ : -`; `kuver`/`new` rezerve; istek içinde tekrar edemez → 400; iptal
-   * edilmiş satırın kimliğini yeniden beyan → 409 `lineId belongs to a cancelled line`).
-   * Göndermesen bile **her ödeme satırı kalıcı bir `lineId` alır** (platform üretir, `pay-` önekli —
-   * önceden ödeme kaydının kimliği hiç yoktu).
-   *
-   * ⚠️ Ödemeler de full-replace'tir → {@link CartLine.lineId} **altın kuralı burada da geçerlidir**:
-   * kimliği her istekte yeniden beyan etmezsen satır "silinmiş" sayılır ve üzerindeki tüm `metadata`
-   * (başka eklentilerinki dahil) onunla gider.
-   */
-  lineId?: string;
-  /**
-   * Ödeme satırına iliştirilen opak korelasyon alanı — **`{ key, value }` dizisi** (düz map DEĞİL;
-   * bkz. {@link LineMetadataInput}). Ör. terminal izi, TSE işlem no.
-   */
-  metadata?: LineMetadataInput[];
-  /**
-   * Normal satırlarda YOK SAYILIR — `title`/`cash`/`noreport` tenant'ın yöntem kaydından türetilir;
-   * indirim satırlarında ZORUNLU (markalı başlık korunur).
-   */
-  title?: string;
-  /** `true` → indirim satırı (tahsilat değil); yöntem doğrulamasından muaf. */
-  isDiscount?: boolean;
-  /** İleriye dönük (additive) alanlar. */
-  [extra: string]: unknown;
-}
-
-export interface PaymentLine {
-  /**
-   * **Kalıcı satır kimliği** (yöntem id'si DEĞİL). Panel/yerli akışta veya bu sürümden önce yazılmış
-   * satırlarda `null` döner. ⚠️ `payments[].id`'ye **fallback yapılmaz**: o alan yöntem id'si de
-   * olabildiği için "satır kimliği" diye göstermek iki farklı satırı aynı kimlikle gösterirdi —
-   * kimlik uydurmak yerine "bilinmiyor" denir.
-   */
-  lineId?: string | null;
-  /**
-   * Yazmada iliştirilen opak korelasyon alanı — **yazar damgalı `{ key, value, by }` dizisi**
-   * (bkz. {@link LineMetadataItem}); yoksa `null`. `orders:read` ile döner, PII rızası gerekmez.
-   */
-  metadata?: LineMetadataItem[] | null;
-  /** Tenant'ın ödeme yöntemi id'si — tanımlı bir yönteme bağlı değilse `null` (satır uuid'si sızdırılmaz). */
-  methodId: string | null;
-  /** Yöntem başlığı (tenant tanımı) — gösterim içindir; nakit ayrımı için GÜVENME, `cash`'i oku. */
-  title: string;
-  /** Satır tutarı. */
-  amount: number;
-  /**
-   * Yöntem **nakit mi** — mali CASH/NON_CASH ayrımının TEK doğru kaynağı. `methodId`/`title`
-   * METNİNDEN çıkarma ("29-cash" gibi id'ler tenant'a özeldir). Tenant tanımında işaretli değilse `false`.
-   */
-  cash: boolean;
-  /**
-   * `true` → **indirim** satırı (tahsilat DEĞİL). İndirim satırları listede **KALIR** →
-   * `sum(amount) === paid` invariantı korunur; `totalDiscount` bu satırlardan türetilir.
-   */
-  isDiscount: boolean;
-  /** İleriye dönük (additive) alanlar. */
-  [extra: string]: unknown;
-}
 
 /**
  * Pakete gömülü müşteri — `customers/*` ile **AYNI PII kuralıyla** kırpılır:
@@ -280,8 +67,17 @@ export interface Packet {
    * {@link Packet.uuid}.
    */
   packetId: string;
+  /** Ortak kimlik adı — `packetId` ile aynı değer. Yazma uçlarına `id` olarak geri gönder.
+   * Okuma uçlarında (`get`/`open`) daima dolu; olay gövdelerinde gelmez. */
+  id?: string;
   /**
-   * ⏳ **SANDBOX'ta yayında, PRODUCTION'a çıkmadı.** **Satışın ömür boyu sabit kimliği.**
+   * Satışın **sürümü** — her satış yazımında artar. Satır uçlarına (`addLines`/`setLineQuantity`/
+   * `removeLines`) `expectedRevision` olarak gönder; arada başka biri yazdıysa 409 `revision_conflict`.
+   * Sayacı olmayan eski kayıtta `0`. Okuma uçlarında (`get`/`open`) daima dolu; olay gövdelerinde gelmez.
+   */
+  revision?: number;
+  /**
+   * **Satışın ömür boyu sabit kimliği.**
    *
    * Bir satış yaşam döngüsü boyunca üç farklı **doküman** kimliği taşır (açık masa `masa-300`, geri
    * açılmış masa `masa-300*`, kapanış kaydı bir UUID) — tüketiciler bunları ilişkilendiremediği için
@@ -307,6 +103,12 @@ export interface Packet {
    * Yüzeyler: `table.*` / `packet.*` olayları · `tables/open` · `packets/open`.
    */
   uuid?: string | null;
+  /**
+   * İşletme-günü **belge numarası**. ⚠️ **Satış ömrü boyunca SABİT DEĞİL:** her kesilen belgede
+   * sayaçtan alınır → geri açılan satış yeniden kapanınca **yeni numara** gelir. Satışı
+   * anahtarlamak için `uuid` kullanın; `docNo` bir **oturum/belge** ayracıdır (mali tekleme
+   * anahtarında `docNo` + iş günü bu yüzden birlikte kullanılır).
+   */
   docNo?: number;
   /**
    * **Tüketim biçimi** (bkz. {@link SaleType}) — `packets/create` ile opsiyonel gönderilir,
@@ -364,7 +166,7 @@ export interface Packet {
    */
   payments?: PaymentLine[];
   /**
-   * ⏳ **İPTAL EDİLEN tahsilatlar** (sandbox'ta canlı, production'a dağıtılmadı) — {@link PaymentLine}
+   * **İPTAL EDİLEN tahsilatlar** — {@link PaymentLine}
    * ile **birebir aynı şekil**, yeni bir tip öğrenmene gerek yok.
    *
    * Neden: satır void'i (`cancels[]`) yayınlanırken ödeme void'inin yayınlanmaması doğrudan bir
@@ -380,6 +182,11 @@ export interface Packet {
    * ilgili URL'e POST at. URL'ler token + exp taşır (imzalı). Gerçek sandbox event'inden doğrulandı (§18.3).
    */
   callbackUrls?: { pickup: string; delivered: string; cancel: string };
+  /**
+   * Satış kilidi — YALNIZ `packets/get` yanıtında (`open` özetinde ve olay gövdelerinde YOK).
+   * Kilit yoksa `null`. Müşteri verisi izni yoksa `lock.reason` gelmez. Bkz. {@link SaleLock}.
+   */
+  lock?: SaleLock | null;
   /** İleriye dönük (additive) alanlar — tanımadığın alanı yok say. */
   [extra: string]: unknown;
 }
@@ -387,8 +194,18 @@ export interface Packet {
 // packets/open — açık paket ÖZETİ (orders/customer DEĞİL → itemCount). (Gerçek yanıttan doğrulandı.)
 export interface PacketSummary {
   packetId: string;
-  /** ⏳ Satışın ömür boyu sabit kimliği — kapanış kaydının kimliği olur (bkz. {@link Packet.uuid}). */
+  /** Ortak kimlik adı — `packetId` ile aynı değer. */
+  id: string;
+  /** Satışın sürümü (bkz. {@link Packet.revision}). */
+  revision: number;
+  /** Satışın ömür boyu sabit kimliği — kapanış kaydının kimliği olur (bkz. {@link Packet.uuid}). */
   uuid?: string | null;
+  /**
+   * İşletme-günü **belge numarası**. ⚠️ **Satış ömrü boyunca SABİT DEĞİL:** her kesilen belgede
+   * sayaçtan alınır → geri açılan satış yeniden kapanınca **yeni numara** gelir. Satışı
+   * anahtarlamak için `uuid` kullanın; `docNo` bir **oturum/belge** ayracıdır (mali tekleme
+   * anahtarında `docNo` + iş günü bu yüzden birlikte kullanılır).
+   */
   docNo?: number;
   /** Tüketim biçimi — kanal doldurmamışsa `null` ("bilinmiyor"). */
   type?: SaleType | null;
@@ -416,7 +233,7 @@ export interface PacketSummary {
 // ── Yazma girdileri ──
 // §18.4: `lineId`/`metadata` bu uçların gövdesinde yaşadığı için girdiler tiplendi (`body: unknown`
 // borcu kapatıldı). Alanlar dokümandaki sözleşmeden birebir alınmıştır (/docs/api/packets-create,
-// packets-update-orders, packets-update-payments); `[extra]` ile ekleme (additive) genişlemeye açık.
+// packets-update-payments); `[extra]` ile ekleme (additive) genişlemeye açık.
 
 /** `packets/create` müşteri bloğu — YAZMA şekli (okuma karşılığı: {@link PacketCustomer}). */
 export interface CreatePacketCustomer {
@@ -455,36 +272,111 @@ export interface CreatePacketInput {
   [extra: string]: unknown;
 }
 
-/** `POST /plugin-api/packets/update-orders` gövdesi (cart FULL REPLACE) → {@link PacketOrdersResult}. */
-export interface UpdatePacketOrdersInput {
-  packetId: string;
-  /** ZORUNLU, en az 1 — paketin YENİ kalem listesi (merge değil). */
-  cart: CartLine[];
-  [extra: string]: unknown;
-}
+/**
+ * Ödeme yazma **modu** — `packets/update-payments` · `tables/update-payments`.
+ *
+ * - `"replace"` (**VARSAYILAN**): gönderilen liste hesabın TÜM ödemeleridir (full replace).
+ *   `mode` göndermeyen çağıranın davranışı bit-bit aynıdır — alan bir EKLEMEdir, kırıcı değil.
+ * - `"append"`: gönderilen satırlar mevcutların ÜZERİNE eklenir, mevcutlara dokunulmaz.
+ *   **`lineId` ZORUNLUDUR** — keyfi değil, tekrar gönderim kalkanı: kimliksiz satıra platform her
+ *   çağrıda FARKLI kimlik üretir → ağ hatasındaki retry ikinci satır olur = çift tahsilat.
+ *   Aynı `lineId` ile tekrar gönderimde yazma yapılmaz, yanıt `replayed: true` döner ve **olay
+ *   yayılmaz**. Kısmi tekrar (bir kısmı yazılı, bir kısmı yeni) toptan reddedilir
+ *   (`append_partial_duplicate`); birleşim > 100 satır → `too_many_payment_lines`.
+ *   Webhook karşılığı da farklıdır: ekleme `changed:"payment_added"`, replace `"payment_updated"`.
+ *
+ * 🧪 **`"append"` YALNIZ SANDBOX'ta vardır — production'da YOK ve prod'a alınması PLANLANMIYOR
+ * (ürün kararı).** Geçici bir bekleyiş değil, kalıcı durum. Sandbox'ta gerçek HTTP çağrılarıyla
+ * uçtan uca doğrulandı (paket 18/18, masa 9/9). Production'da `mode` göndermek isteği
+ * **komple 400**'e düşürür (`"mode" is not allowed`) — prod entegrasyonunda gönderme.
+ */
+export type PaymentWriteMode = 'replace' | 'append';
 
-/** `POST /plugin-api/packets/update-payments` gövdesi (payments FULL REPLACE) → {@link PacketPaymentsResult}. */
+/** `POST /plugin-api/packets/update-payments` gövdesi → {@link PacketPaymentsResult}. Mod: {@link PaymentWriteMode}. */
 export interface UpdatePacketPaymentsInput {
   packetId: string;
-  /** ZORUNLU — paketin YENİ ödeme listesi; `[]` → `paid: 0`. */
+  /** Ops — varsayılan `"replace"` (full replace). `"append"` satır ekler ve `lineId` ZORUNLU kılar. */
+  mode?: PaymentWriteMode;
+  /** `replace`: paketin YENİ ödeme listesi (`[]` → `paid: 0`). `append`: EKLENECEK satırlar (boş olamaz). */
   payments: PaymentWriteLine[];
   [extra: string]: unknown;
 }
 
+
 // ── Yazma yanıtları ──
-// ⚠️ Yazma uçları OKUMA ZARFINI KULLANMAZ: `{ success, data }` değil, `{ ok: true, … }` DÜZ gövde
-// döner (platform sözleşmesi "Yanıt zarfı"). SDK bunu `#post` içinde çözer — `data` yoksa gövdeyi
-// olduğu gibi verir.
+// ⚠️ DÜZELTME (Firebase kodundan teyitli, 2026-09-03): "yazma uçları OKUMA ZARFINI KULLANMAZ, düz
+// `{ ok:true, … }` döner" iddiası **YANLIŞTI**. Paket/masa yazma uçlarının hepsi okuma zarfıyla
+// döner (`{ success:true, data:{…} }`) ve `data`'da **`ok` YOKTUR** — `ok` yalnız MODÜL-İÇİ dönüş
+// tipidir, HTTP'ye çıkmaz (route → `send()` → `callbackService` zarfı, `PluginApi.js`).
+// Teyitli `data` şekilleri:
+//   packets/create         { packetId, id, docNo, docNoDate, businessDate, total, paid }
+//   packets/update         { packetId, id, updated }
+//   packets/update-payments{ packetId, id, paid, replayed }
+//   tables/create          { tableId, id, docNo, docNoDate, businessDate, total, paid }
+//   tables/update          { tableId, id, updated, total, personCount }
+//   tables/update-payments { tableId, id, paid, replayed }
+//   satır uçları (add-lines / set-line-quantity / remove-lines) → models/saleLineOps.ts
+// ⚠️ Ürün/kategori/ödeme-yöntemi/malzeme yazma uçları bu teyide DAHİL DEĞİL — aynı `send()` yolundan
+// geçtikleri için muhtemelen aynı şekilde zarflıdır, ama uç uç doğrulanmadı.
+// SDK yüzeyinde fark görünmez: `#post` `data` varsa onu AÇAR, yoksa gövdeyi olduğu gibi verir —
+// yani aşağıdaki tipler her iki durumda da açılmış gövdeyi tarif eder.
 /**
- * `packets/create` → `{ ok: true, uuid: "pkt-9931" }`.
+ * `packets/create` → `data: { packetId, docNo, docNoDate, businessDate }`.
  *
- * ⚠️ Alan adı **`uuid`**, `packetId` DEĞİL — diğer paket uçları `packetId` kullandığı için kolay
- * karıştırılır. Detayı `packets.get(uuid)` ile çek.
+ * ⚠️ **DÜZELTME (koddan teyitli, 2026-09-03) — alan adı `packetId`, `uuid` DEĞİL.** Bu tip önceden
+ * tersini söylüyordu. Servis iç modelinde kimlik `r.uuid` diye taşınır ama dış sözleşmeye
+ * **`packetId` adıyla** yayınlanır (`callbackService.js`). Eski tiple çalışan geliştirici
+ * `result.uuid` okuyup `undefined` alıyor ve `create` → `update-payments` zincirinde kullanacağı
+ * kimliği bulamıyordu. Detayı `packets.get(packetId)` ile çek.
  */
-export interface PacketCreateResult { ok?: boolean; uuid: string; [extra: string]: unknown }
+export interface PacketCreateResult {
+  /**
+   * UUID v4 — paket dokümanının **kimliğinin kendisi** (bu yüzden pakette ayrı bir satış `uuid`'sine
+   * gerek yoktur; masada durum farklıdır). Sonraki `packets/update-*` çağrılarında bu değer kullanılır.
+   *
+   * ⚠️ Nullable DEĞİL: servis bu alanı `?? null` olmadan yazar (diğer üçünün aksine).
+   */
+  packetId: string;
+  /** Ortak kimlik adı — `packetId` ile aynı değer. */
+  id?: string;
+  /** Açılan paketin toplamı — eski tekrar kaydından dönen yanıtta `null` olabilir. */
+  total?: number | null;
+  /** Açılışta yazılan tahsilat — eski tekrar kaydından dönen yanıtta `null` olabilir. */
+  paid?: number | null;
+  /** Tenant başına **atomik artan** fiş numarası — **`number`**, string değil; **`null` olabilir**. */
+  docNo: number | null;
+  /**
+   * Fiş numarasının **hangi seriden/günden kesildiği** — `YYYY-MM-DD`, `null` olabilir.
+   *
+   * ⚠️ {@link PacketCreateResult.businessDate} ile AYNI ŞEY DEĞİL: bu numaranın kaynağı, o satışın
+   * ait olduğu iş günü. Gün sınırında ve geri-açma senaryolarında ayrışırlar — gece yarısını geçen
+   * bir vardiyada `businessDate` bir ÖNCEKİ güne düşebilir. Aynı değeri gördüğün için tek alana
+   * indirgeme cazip gelir; **indirgeme**.
+   */
+  docNoDate: string | null;
+  /**
+   * Satışın **hangi iş gününe ait** olduğu — `YYYY-MM-DD`, `null` olabilir.
+   *
+   * ⚠️ **Yanıtta gelir ama paket dokümanına YAZILMAZ** (doküman düzeyindeki `businessDate` yalnız
+   * geri-açma pin'idir) → sonradan `packets.get()` ile geri OKUYAMAZSIN. İhtiyacın varsa bu yanıttan
+   * kendi tarafında sakla.
+   */
+  businessDate: string | null;
+  [extra: string]: unknown;
+}
 // packets/update — allowlist alan güncelleme → değişen alanların adları.
-export interface PacketUpdateResult { ok?: boolean; packetId: string; updated: string[]; [extra: string]: unknown }
-// packets/update-orders — cart full-replace → yeniden hesaplanan total.
-export interface PacketOrdersResult { ok?: boolean; packetId: string; total: number; [extra: string]: unknown }
-// packets/update-payments — payments full-replace → yeniden hesaplanan paid.
-export interface PacketPaymentsResult { ok?: boolean; packetId: string; paid: number; [extra: string]: unknown }
+export interface PacketUpdateResult { packetId: string; id?: string; updated: string[]; [extra: string]: unknown }
+// packets/update-payments — yeniden hesaplanan paid (append modunda BİRLEŞİM üzerinden).
+// ⚠️ `ok` alanı YOK (koddan teyitli): zarfın `data`'sı yalnız `{ packetId, paid, replayed }` taşır.
+export interface PacketPaymentsResult {
+  packetId: string;
+  /** Ortak kimlik adı — `packetId` ile aynı değer. */
+  id?: string;
+  paid: number;
+  /**
+   * Yalnız `mode:"append"` — `true` ise aynı `lineId` ile **tekrar gönderim** algılandı: yazma
+   * YAPILMADI, doküman değişmedi, **olay yayılmadı**. Retry sonrası "ödemem zaten kayıtlı" demektir.
+   */
+  replayed?: boolean;
+  [extra: string]: unknown;
+}

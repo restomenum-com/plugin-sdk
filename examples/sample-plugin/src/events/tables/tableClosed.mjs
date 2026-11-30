@@ -1,13 +1,13 @@
-// table.closed — Masa kapatıldı (canlı). Adisyon ödenip masa kapanınca düşer; final hesap snapshot'ı gelir.
+// table.closed — Masa kapatıldı. Adisyon ödenip masa kapanınca düşer; final hesap snapshot'ı gelir.
 // envelope.id = tableclosed_<serverId><saleId> (deterministik → retry'da dedup için kullan).
 // envelope.data (gerçek): { tableId, tableName, docNo, desing(bölüm), location, personCount,
 //   orders[], total, paid, totalDiscount, status(çoğu kapanışta null), channel("TABLE") }.
-// ⏳ KIRICI: data.tableId artık MASA SLUG'ıdır (masa-901) — önce kapanış kaydının doküman kimliğiydi.
+// KIRICI: data.tableId artık MASA SLUG'ıdır (masa-901) — önce kapanış kaydının doküman kimliğiydi.
 //   Böylece table.updated → table.closed → table.reopened AYNI tableId ile gruplanır. Kapanış
 //   KAYDINA erişmek için data.uuid kullan (closedTables/{uuid}); uuid'si olmayan eski satışlarda o bağ
 //   tamamen kapanır. ℹ️ Paket kanalı DEĞİŞMEDİ: packet.closed hâlâ kapanış kaydının kimliğini taşır.
 // orders[] = kanonik satır şekli { id, title, quantity, options[]{ id, title, price }, extra?, discount?, note?, lineTotalDecimal }.
-// SATIR KİMLİĞİ + KORELASYON ALANLARI: orders[].lineId (= id; eskide null) ·
+// SATIR KİMLİĞİ + KORELASYON ALANLARI: orders[].lineId (= id; HER satırda dolu) · orders[].productId ·
 //   orders[].metadata · satış düzeyi type — MASA'da DAİMA "dine_in" (türetilir).
 //   metadata = YAZAR DAMGALI [{ key, value, by }] DİZİSİ (hiç yazılmadıysa null) → kendi öğelerini `by`
 //   ile AYIKLA. orders:read YETERLİ, müşteri-PII rızası GEREKMEZ.

@@ -1,9 +1,11 @@
 // Masa (dine-in) — tables/get + tables/open + tables/layout.
 // ⚠️ packets ile YALNIZ `orders[]` + totaller ortaktır; kimlik/başlık AYRIDIR:
 // packetId DEĞİL → tableId/tableName/desing/personCount. (Gerçek sandbox yanıtından doğrulandı.)
-import type { OrderLine, PaymentLine, PaymentWriteLine, SaleType } from './packet.js';
+import type { OrderLine, PaymentLine, PaymentWriteLine, PaymentWriteMode, SaleType } from './packet.js';
 import type { CancelledLine } from './event.js';
 import type { CartLine } from './cart.js';
+import type { SaleLock } from './saleLock/saleLock.js';
+import { passthroughUnknown } from './passthrough.js';
 
 // tables/get — dolu masa hesabı.
 export interface Table {
@@ -19,13 +21,28 @@ export interface Table {
    * table.reopened  tableId = masa-904*           uuid = 23fc6395-…
    * table.closed    tableId = 23fc6395-…          uuid = 23fc6395-…   (kapanış kaydının kimliği)
    * ```
-   * ⏳ Platform, `table.closed`'ın da **masa slug'ını** taşıyacağı bir düzeltme bildirdi (dev'de
-   * yayında; yukarıdaki sandbox ölçümünde **eski** davranış görüldü). **Hangi davranışta olursan ol
+   * Platform, `table.closed`'ın da **masa slug'ını** taşıyacağı bir düzeltme bildirdi (yukarıdaki
+   * sandbox ölçümünde **eski** davranış görüldü). **Hangi davranışta olursan ol
    * `uuid` doğru anahtardır** — kapanış kaydına da onunla ulaşılır (`closedTables/{uuid}`).
    */
   tableId: string;
+  /** Ortak kimlik adı — `tableId` ile aynı değer. Yazma uçlarına `id` olarak geri gönder.
+   * Okuma uçlarında (`get`/`open`) daima dolu; olay gövdelerinde gelmez. */
+  id?: string;
   /**
-   * ⏳ **SANDBOX'ta yayında, PRODUCTION'a çıkmadı.** **Satışın ömür boyu sabit kimliği** — kapanışta
+   * Satışın **sürümü** — her satış yazımında artar. Satır uçlarına `expectedRevision` olarak gönder.
+   * ⚠️ Sayaç her masa oturumunda yeniden başlar → `expectedUuid` ile birlikte kullan.
+   * Sayacı olmayan eski kayıtta `0`. Okuma uçlarında (`get`/`open`) daima dolu; olay gövdelerinde gelmez.
+   */
+  revision?: number;
+  /**
+   * Masa notu — SERBEST METİN: müşteri verisi kapsamlarından biri (`customers:read`, `customers:write`,
+   * `messaging:provide`, `capability:messaging.send:provide`) **ve** tenant paylaşım rızası yoksa yanıtta
+   * **yer almaz** (`orders[].note` ve `customer.name/phone/address` de aynı kurala tabi).
+   */
+  note?: string;
+  /**
+   * **Satışın ömür boyu sabit kimliği** — kapanışta
    * **kapanış kaydının doküman kimliği** olur (`closedTables/{uuid}`). Kapanış · geri açma · boş
    * masaya taşımada **korunur**; dolu masaya taşımada (birleştirme) **hedefinki** geçerlidir. Eski
    * dokümanlarda `null` gelir (alan düşmez).
@@ -40,11 +57,22 @@ export interface Table {
    */
   type?: SaleType;
   tableName: string;
+  /**
+   * İşletme-günü **belge numarası**. ⚠️ **Satış ömrü boyunca SABİT DEĞİL:** her kesilen belgede
+   * sayaçtan alınır → geri açılan satış yeniden kapanınca **yeni numara** gelir. Satışı
+   * anahtarlamak için `uuid` kullanın; `docNo` bir **oturum/belge** ayracıdır (mali tekleme
+   * anahtarında `docNo` + iş günü bu yüzden birlikte kullanılır).
+   */
   docNo?: number;
   /** Bölüm/dizayn adı (kaynakta `desing` yazımıyla gelir). */
   desing?: string;
   location?: string;
+  /** Kişi sayısı — her zaman sayı (0–999). `0` = kişi sayısı girilmemiş. */
   personCount: number;
+  /**
+   * Sipariş satırları — `packets/get` ile **BİREBİR AYNI** satır şekli (bkz. {@link OrderLine}):
+   * `lineId` (= `id`, her satırda dolu) ve `productId` dahil. Masaya özgü satır alanı yoktur.
+   */
   orders: OrderLine[];
   /**
    * İptal edilmiş kalemler — aktif `orders[]`'dan düşenler. `tables/get` yanıtında ve hesap yaşam
@@ -58,7 +86,7 @@ export interface Table {
    */
   payments?: PaymentLine[];
   /**
-   * ⏳ **İPTAL EDİLEN tahsilatlar** — {@link PaymentLine} ile birebir aynı şekil; `paid`'e **dahil
+   * **İPTAL EDİLEN tahsilatlar** — {@link PaymentLine} ile birebir aynı şekil; `paid`'e **dahil
    * değildir** (bkz. {@link import('./packet.js').Packet.cancelPayments}).
    */
   cancelPayments?: PaymentLine[];
@@ -78,19 +106,35 @@ export interface Table {
   status?: string | null;
   /** Kanal sınıfı (ör. "TABLE"). */
   channel?: string;
+  /**
+   * Satış kilidi — YALNIZ `tables/get` yanıtında (`open` özetinde ve olay gövdelerinde YOK).
+   * Kilit yoksa `null`. Müşteri verisi izni yoksa `lock.reason` gelmez. Bkz. {@link SaleLock}.
+   */
+  lock?: SaleLock | null;
   [extra: string]: unknown;
 }
 
 // tables/open — açık masa ÖZETİ (orders yerine itemCount).
 export interface TableSummary {
   tableId: string;
-  /** ⏳ Satışın ömür boyu sabit kimliği — kapanış kaydının kimliği olur (bkz. {@link Table.uuid}). */
+  /** Ortak kimlik adı — `tableId` ile aynı değer. */
+  id: string;
+  /** Satışın sürümü (bkz. {@link Table.revision}). */
+  revision: number;
+  /** Satışın ömür boyu sabit kimliği — kapanış kaydının kimliği olur (bkz. {@link Table.uuid}). */
   uuid?: string | null;
   tableName: string;
+  /**
+   * İşletme-günü **belge numarası**. ⚠️ **Satış ömrü boyunca SABİT DEĞİL:** her kesilen belgede
+   * sayaçtan alınır → geri açılan satış yeniden kapanınca **yeni numara** gelir. Satışı
+   * anahtarlamak için `uuid` kullanın; `docNo` bir **oturum/belge** ayracıdır (mali tekleme
+   * anahtarında `docNo` + iş günü bu yüzden birlikte kullanılır).
+   */
   docNo?: number;
   /** Tüketim biçimi — masa özetinde daima `"dine_in"`. */
   type?: SaleType;
   desing?: string;
+  /** Kişi sayısı — her zaman sayı (0–999). `0` = kişi sayısı girilmemiş. */
   personCount: number;
   /** Açık masadaki kalem adedi. */
   itemCount: number;
@@ -123,7 +167,7 @@ export interface FloorPlanSection {
 // tables/create — masa açma girdisi. tableId FloorPlanTable.id olmalı (layout'tan; uydurulamaz).
 // cart opsiyoneldir: boş/yoksa masa siparişsiz açılır (kuver de uygulanmaz).
 /**
- * Masa sepeti satırı — dört yazma ucunun ORTAK şeması ({@link CartLine}); ayrı bir şekli yoktur.
+ * Masa sepeti satırı — `tables/create` · `packets/create` · `add-lines` ORTAK şeması ({@link CartLine}); ayrı bir şekli yoktur.
  * (Geriye uyum için ad korunuyor.)
  */
 export type CreateTableLine = CartLine;
@@ -149,33 +193,124 @@ export interface CreateTableInput {
 }
 
 /**
- * `POST /plugin-api/tables/update-orders` gövdesi (cart FULL REPLACE) → {@link TableOrdersResult}.
- * §18.4: `lineId`/`metadata` bu ucun gövdesinde yaşadığı için girdi tiplendi.
+ * `POST /plugin-api/tables/update` gövdesi → {@link TableUpdateResult}. Açık masanın başlık alanlarını
+ * günceller; masayı açmaz, kapatmaz. En az bir alan zorunlu (`No updatable field provided` → 400).
+ * Diğer her alan 400 ile reddedilir (allowlist).
  */
-export interface UpdateTableOrdersInput {
-  /** ZORUNLU — AÇIK masanın doc id'si (`tables/open` · `tables/get`). */
-  tableId: string;
-  /** ZORUNLU — masanın YENİ kalem listesi (merge değil). */
-  cart: CartLine[];
-  [extra: string]: unknown;
+export interface UpdateTableInput {
+  /** AÇIK masanın kimliği. */
+  id: string;
+  /** ≤1000 karakter; `''` notu temizler. Tam değiştirme. */
+  note?: string;
+  /**
+   * 0–999 **JSON tam sayısı** (metin `"4"` → 400). Kuver satırı ve `total` aynı yazımda yeniden kurulur.
+   * Süreli ürünlü masada 400; yeni toplam ödenenin altına düşerse 400.
+   */
+  personCount?: number;
+  /** Ops. — masanın oturum `uuid`'si tutmazsa 409 `session_changed`, hiçbir şey yazılmaz. */
+  expectedUuid?: string;
 }
 
-/** `POST /plugin-api/tables/update-payments` gövdesi (payments FULL REPLACE) → {@link TablePaymentsResult}. */
+/** `POST /plugin-api/tables/update-payments` gövdesi → {@link TablePaymentsResult}. Mod: {@link PaymentWriteMode}. */
 export interface UpdateTablePaymentsInput {
   /** ZORUNLU — AÇIK masanın doc id'si. */
   tableId: string;
-  /** ZORUNLU — masanın YENİ ödeme listesi; doğrulama `packets/update-payments` ile birebir. */
+  /**
+   * **Oturum kapısı** — opsiyonel ama **verildiğinde eşleşmek ZORUNDA**: masanın o anki oturum
+   * `uuid`'si ile tutmuyorsa istek **409 `session_changed`** alır ve **hiçbir şey yazılmaz**.
+   *
+   * ⚠️ **Gecikmeli yazan her entegrasyon için pratikte zorunludur.** Kart işlemi terminalde ~20 sn
+   * sürerken masa kapanıp **yeni bir müşteriye** açılabilir (kapanış dokümanı siler, yeni oturum yeni
+   * `uuid` alır) → kapı olmadan geç gelen onay **yeni müşterinin hesabına** düşer.
+   *
+   * Ödeme terminali sağlayıcısıysan değeri komut gövdesinde `write.expectedUuid` olarak alırsın —
+   * satır yazarken **onu geri ver**.
+   */
+  expectedUuid?: string;
+  /** Ops — varsayılan `"replace"`; sözleşme `packets/update-payments` ile birebir ({@link PaymentWriteMode}). */
+  mode?: PaymentWriteMode;
+  /** `replace`: masanın YENİ ödeme listesi. `append`: EKLENECEK satırlar (`lineId` ZORUNLU). */
   payments: PaymentWriteLine[];
   [extra: string]: unknown;
 }
 
 // ── Yazma yanıtları ──
-// ⚠️ Yazma uçları OKUMA ZARFINI KULLANMAZ: `{ success, data }` değil `{ ok: true, … }` DÜZ gövde
-// döner (platform sözleşmesi "Yanıt zarfı"). Dönen tutar OTORİTERDİR: gönderdiğin fiyat yok sayılır,
-// fiyat katalogdan okunur, kuver yeniden enjekte edilir, `total` sunucuda hesaplanır.
-// tables/create — masa açıldı → { ok, tableId, docNo, total, paid }. docNo işletme-günü fiş no'su.
-export interface TableCreateResult { ok?: boolean; tableId: string; docNo: number; total: number; paid: number; [extra: string]: unknown }
-// tables/update-orders — cart full-replace → yeniden hesaplanan total (kuver dahil).
-export interface TableOrdersResult { ok?: boolean; tableId: string; total: number; [extra: string]: unknown }
-// tables/update-payments — payments full-replace → yeniden hesaplanan paid. `paid > total` → reddedilir.
-export interface TablePaymentsResult { ok?: boolean; tableId: string; paid: number; [extra: string]: unknown }
+// ⚠️ Zarf sözleşmesi için {@link PacketPaymentsResult} üstündeki DÜZELTME notunu oku: `update-payments`
+// HTTP sınırında `{ success:true, data:{…} }` döner, `{ ok:true }` modül-içi tiptir. Dönen tutar
+// OTORİTERDİR: gönderdiğin fiyat yok sayılır, fiyat katalogdan okunur, kuver yeniden enjekte edilir,
+// `total` sunucuda hesaplanır.
+// tables/create — masa açıldı → data: { tableId, docNo, docNoDate, total, paid } (koddan teyitli;
+// `ok` HTTP'ye çıkmaz). docNo işletme-günü fiş no'su.
+export interface TableCreateResult {
+  tableId: string;
+  /** Ortak kimlik adı — `tableId` ile aynı değer. */
+  id?: string;
+  /** Satışın ait olduğu iş günü (`YYYY-MM-DD`) — `null` olabilir. */
+  businessDate?: string | null;
+  docNo: number;
+  /**
+   * Fiş numarasının hangi seriden/günden kesildiği — `YYYY-MM-DD`, `null` olabilir.
+   * (Biçim `packets/create` ucunda teyitli; masa ucunda ayrıca doğrulanmadı, alan aynı servisten gelir.)
+   */
+  docNoDate: string | null;
+  total: number;
+  paid: number;
+  [extra: string]: unknown;
+}
+/**
+ * `tables/update` yanıtı. Hiçbir şey değişmediyse yazma yapılmaz ve olay yayılmaz (aynı gövdeyi
+ * tekrar göndermek güvenli); `updated` yine gönderdiğin alanları listeler.
+ */
+export interface TableUpdateResult {
+  tableId: string;
+  id: string;
+  updated: Array<'note' | 'personCount'>;
+  total: number;
+  /**
+   * Kişi sayısı. İstekte gönderildiyse doğrulanmış tam sayıdır. Yalnız not değiştiyse arka uç masa kaydındaki
+   * HAM değeri döner (eski kayıtta metin `"2"` ya da hiç yok — v3 `updateTable.js` `personCount: … : t.personCount`):
+   * tam sayıya çevrilebilen metin sayıya çevrilir, diğer her durum `null`. Yazım yine BAŞARILIDIR.
+   */
+  personCount: number | null;
+  [extra: string]: unknown;
+}
+
+/** Hoşgörülü okuyucu: tam sayı aynen, tam sayı metni (`"2"`) sayı, gerisi `null` — başarılı yazımı hata yapmaz. */
+function personCountOf(v: unknown): number | null {
+  if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+  if (typeof v === 'string' && /^\d+$/.test(v.trim())) return Number(v.trim());
+  return null;
+}
+
+const KNOWN_UPDATE_KEYS: ReadonlySet<string> = new Set(['tableId', 'id', 'updated', 'total', 'personCount']);
+const UPDATE_FIELDS: ReadonlySet<string> = new Set(['note', 'personCount']);
+
+/** `tables/update` yanıtını açıkça eşler (§18.4). `tableId`/`total` yoksa `TypeError`; `personCount` → {@link personCountOf}. */
+export function parseTableUpdateResult(raw: unknown): TableUpdateResult {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new TypeError('tableUpdateResult: nesne bekleniyordu');
+  const src = raw as Record<string, unknown>;
+  if (typeof src.tableId !== 'string') throw new TypeError('tableUpdateResult.tableId: string bekleniyordu');
+  if (typeof src.total !== 'number') throw new TypeError('tableUpdateResult.total: sayı bekleniyordu');
+  const updated = Array.isArray(src.updated)
+    ? src.updated.filter((v): v is 'note' | 'personCount' => typeof v === 'string' && UPDATE_FIELDS.has(v))
+    : [];
+  return {
+    ...passthroughUnknown(src, KNOWN_UPDATE_KEYS),
+    tableId: src.tableId,
+    id: typeof src.id === 'string' ? src.id : src.tableId,
+    updated,
+    total: src.total,
+    personCount: personCountOf(src.personCount),
+  };
+}
+// tables/update-payments — yeniden hesaplanan paid (append modunda BİRLEŞİM üzerinden). `paid > total` → reddedilir.
+// ⚠️ `ok` alanı YOK (koddan teyitli): zarfın `data`'sı yalnız `{ tableId, paid, replayed }` taşır.
+export interface TablePaymentsResult {
+  tableId: string;
+  /** Ortak kimlik adı — `tableId` ile aynı değer. */
+  id?: string;
+  paid: number;
+  /** Yalnız `mode:"append"` — tekrar gönderim algılandı, yazma yapılmadı, olay yayılmadı. */
+  replayed?: boolean;
+  [extra: string]: unknown;
+}

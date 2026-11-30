@@ -30,8 +30,13 @@ export async function signReceipt(client, { sale, docNo, registerId }) {
     // registerId (ops., ≤64, OPAK): kasa/terminal kimliği. Platform YORUMLAMAZ, sağlayıcıya olduğu gibi
     // iletir; sağlayıcı kendi kasa kaydına (DSFinV-K Z_KASSE_ID) eşler. Tanınmayan değer imzayı
     // ENGELLEMEZ (varsayılan kasaya düşer) — tek kasalı kurulumda hiç göndermeyebilirsin.
+    // ⚠️ BU DEĞER SENİN BEYANINDIR: platform kasa kimliği TÜRETMEZ. (Zarftaki origin.deviceId
+    // sözleşmeden çıktı; "doğrulanmış cihaz kimliğinden kasa atfı" yolu ARTIK YOK.) Personel/cihaz →
+    // kasa eşlemesini kendi ayarlarında tut.
     ...(registerId ? { registerId } : {}),
     // Parmak izi receiptType + sale: aynı key + FARKLI satış → 409 idempotencyKeyReused.
+    // docNo anahtarda BİLEREK var: geri açılan satış yeniden kapanınca sayaçtan YENİ numara alır →
+    // key değişir → yerine geçen belge için YENİ imza istenir (aynı fişin kopyası değil, yeni belge).
     idempotencyKey: `close-${sale.type}-${sale.id}-${docNo}`, // ops değil: ZORUNLU, ≤64
   };
 

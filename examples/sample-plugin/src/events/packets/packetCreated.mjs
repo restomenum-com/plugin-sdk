@@ -1,10 +1,10 @@
-// packet.created — Paket oluşturuldu (canlı). Yeni teslimat/paket siparişi düştü.
+// packet.created — Paket oluşturuldu. Yeni teslimat/paket siparişi düştü.
 // envelope.data (gerçek): { packetId, docNo, orderCode?, total, paid, totalDiscount, paymentNote?, isScheduled?, scheduledDate?, note?, entegrasyon(string kanal kodu: packet|yemeksepeti|getir|trendyol…), orders[], payments[], customer?(PII), callbackUrls?(packets:status: pickup/delivered/cancel) }
 // payments[] = ödeme kırılımı { methodId, title, amount, cash, isDiscount } — packets/get ile birebir aynı satır
 // (nakit ayrımı `cash` bayrağından; isDiscount:true indirimdir, listede kalır → sum(amount) === paid).
 // SATIR KİMLİĞİ + KORELASYON ALANLARI:
 //   satış düzeyi: type = 'dine_in'|'takeaway'|'delivery' | null ("bilinmiyor"; bir biçime DÜŞÜRÜLMEZ)
-//   orders[]:  lineId (= id; eski satırlarda null) · metadata (yoksa null)
+//   orders[]:  lineId (= id; HER satırda dolu) · productId (katalog ürün kimliği; yoksa null) · metadata (yoksa null)
 //   payments[]: lineId (KALICI satır kimliği; yoksa null — payments[].id'ye FALLBACK YOK) · metadata
 //   metadata = YAZAR DAMGALI [{ key, value, by }] DİZİSİ (düz map DEĞİL) → kendi öğelerini `by` ile AYIKLA.
 //   Görünürlük: orders:read YETERLİ, müşteri-PII rızası GEREKMEZ ve alan push gövdesinden SİLİNMEZ.

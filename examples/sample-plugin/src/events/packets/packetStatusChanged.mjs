@@ -1,4 +1,4 @@
-// packet.status_changed — Paketin TESLİMAT STATÜSÜ değişti (⏳ sandbox'ta canlı, production'a çıkmadı).
+// packet.status_changed — Paketin TESLİMAT STATÜSÜ değişti.
 //
 // NEDEN AYRI OLAY: statü — kuryeden müşteri bildirimine — packet.updated'tan FARKLI bir tüketici
 // kitlesini ilgilendirir; onları updated gürültüsü içinde filtre yazmaya zorlamamak için ayrıldı

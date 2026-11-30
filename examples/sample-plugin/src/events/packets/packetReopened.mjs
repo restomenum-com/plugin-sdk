@@ -1,4 +1,4 @@
-// packet.reopened — Kapanmış paket GERİ AÇILDI (canlı).
+// packet.reopened — Kapanmış paket GERİ AÇILDI.
 //
 // ⚠️ YENİ BİR SATIŞ DEĞİLDİR. Kapanışta kestiğin kaydı STORNO et, hesabı tekrar açık say; hesap
 // yeniden kapandığında `packet.closed` ile YENİ kayıt kes. (İkinci fiş kesme hatası buradan doğar.)

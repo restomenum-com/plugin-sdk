@@ -98,7 +98,7 @@ if (doWrite) {
   await crud('paymentMethods', 'paymentMethods', { title: 'SDK Test Ödeme', description: 'test', cash: false, noreport: false }, { title: 'SDK Test Ödeme (güncel)' });
   await crud('ingredients', 'ingredients', { title: 'SDK Test Malzeme', unit: 'kg', alert: 5, tax: 1 }, { title: 'SDK Test Malzeme (güncel)' });
 
-  console.log('not: packets/tables yazma uçları sipariş bağlamı/full-replace (canlı veriyi bozar) → bu runner ATLAR; src/api/* örneklerine bak.');
+  console.log('not: packets/tables yazma uçları canlı veriyi değiştirir → bu runner ATLAR; npm run test:orders ve src/api/* örneklerine bak.');
 
   // IAP: purchases/create — Stripe Checkout başlatır (pending satın alma kaydı; ödeme YAPILMAZ). Yanıtı yakala.
   const created = await call('purchases.create', () => client.purchases.create({ amount: 10000, productKey: 'sdk_smoke_test', description: 'test:api --write IAP smoke' }));

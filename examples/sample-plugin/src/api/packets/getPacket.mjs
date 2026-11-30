@@ -4,8 +4,9 @@
 // payments[] = ödeme kırılımı { methodId, title, amount, cash, isDiscount } — tables/get + packet.created ile birebir aynı satır.
 // SATIR KİMLİĞİ + KORELASYON ALANLARI:
 //   satış düzeyi: type = 'dine_in'|'takeaway'|'delivery' | null ("bilinmiyor"; sessizce bir biçime DÜŞÜRÜLMEZ)
-//   orders[]:  lineId (= id, yazma/okuma simetrisi; eski/panel satırlarında null) · metadata
-//   payments[]: lineId (KALICI satır kimliği; yoksa null) · metadata
+//   orders[]:  lineId (= id, yazma/okuma simetrisi; HER satırda dolu) · productId (katalog ürün kimliği; yoksa null) · metadata
+//              → satır alanları tables/get ile BİREBİR AYNI
+//   payments[]: lineId (KALICI satır kimliği; null YALNIZ burada olabilir) · metadata
 //   metadata OKUMADA YAZAR DAMGALI DİZİDİR: [{ key, value, by }] (hiç yazılmadıysa null). Aynı satıra
 //   yazan TÜM eklentilerin öğelerini taşır → KENDİ öğelerini `by` ile AYIKLA (ilk eşleşen anahtarı
 //   almak başka eklentinin verisini okumandır). orders:read YETERLİ, müşteri-PII rızası GEREKMEZ.

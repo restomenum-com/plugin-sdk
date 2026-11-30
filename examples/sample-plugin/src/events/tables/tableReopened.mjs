@@ -1,4 +1,4 @@
-// table.reopened — Kapanmış dine-in masa personel tarafından GERİ AÇILDI (canlı).
+// table.reopened — Kapanmış dine-in masa personel tarafından GERİ AÇILDI.
 // Yanlış kapatma, ek sipariş ya da ödeme düzeltmesi.
 //
 // ⚠️ MALİ/MUHASEBE EKLENTİLERİ İÇİN KRİTİK: bu YENİ BİR SATIŞ DEĞİLDİR. Olay `table.created` olarak
@@ -8,7 +8,7 @@
 //   3. hesap yeniden kapandığında `table.closed` ile YENİ kayıt kes.
 //
 // ZİNCİR: data.reopenedFrom = { saleId, docNo, closedAt }. saleId KAPANIŞ KAYDININ kimliğidir →
-// storno edeceğin kaydı bununla bul. ⏳ Artık kapanış olayının data.uuid'si ile eşleşir; kapanış
+// storno edeceğin kaydı bununla bul. Artık kapanış olayının data.uuid'si ile eşleşir; kapanış
 // gövdesindeki tableId ile DEĞİL (o alan masa slug'ı oldu — kırıcı düzeltme).
 //   reopenedFrom null ise zincir çözülemedi: hesabı yeni bir açık hesap gibi ele al ama HİÇBİR
 //   kapanmış kaydı storno ETME (hangisi olduğunu bilmiyorsun).

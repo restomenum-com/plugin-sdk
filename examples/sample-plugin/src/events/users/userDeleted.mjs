@@ -1,4 +1,4 @@
-// user.deleted — Personel (staff) silindi (canlı). Tüm silme yollarını yakalar (admin/sistem hesapları gönderilmez).
+// user.deleted — Personel (staff) silindi. Tüm silme yollarını yakalar (admin/sistem hesapları gönderilmez).
 // envelope.data (gerçek): { id, name?(PII) } — silinen personelin id'si (her zaman) + name (PII, consent ile).
 //   consent yoksa name kırpılır → { id }; users:read scope hiç yoksa data boş → {}.
 // Önerilen scope: users:read (PII).

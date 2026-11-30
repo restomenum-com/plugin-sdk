@@ -1,4 +1,4 @@
-// customer.created — Müşteri oluşturuldu (canlı). CRM/cari kaydı yeni açıldı; tam snapshot gelir (diff değil).
+// customer.created — Müşteri oluşturuldu. CRM/cari kaydı yeni açıldı; tam snapshot gelir (diff değil).
 // envelope.data (gerçek): { customerId, customer } — customer = allowlist şekli
 //   { id, name?(PII), phone?(PII), address?(PII), total } (yeni kayıt → total 0; total ONDALIK TL). region OPSİYONEL (set'liyse gelir).
 // PII (name/phone/address) yalnız customers:read + tenant consent ile dolu; aksi halde yalnız { id }.

@@ -19,8 +19,8 @@ export interface DeleteResult {
  * **Sahiplik:** okuma yanıtında her öğe bir `by` damgası taşır ({@link LineMetadataItem}) ve bu damgayı
  * **platform** basar — istekte gönderirsen **yok sayılır**. Damga sayesinde iki eklenti aynı anahtarı
  * çakışmadan kullanabilir; çağıran **yalnız kendi** öğelerini değiştirir/siler, başka eklentinin
- * öğesine dokunamaz. Uçlar full-replace olsa bile, **aynı `lineId` yeniden beyan edildiği sürece**
- * diğer yazarların öğeleri korunur (bkz. {@link CartLine.lineId} altın kuralı).
+ * öğesine dokunamaz. Ödeme yazma `replace` modunda bile, **aynı `lineId` yeniden beyan edildiği sürece**
+ * diğer yazarların öğeleri korunur (bkz. {@link PaymentWriteLine.lineId}).
  *
  * **Kurallar (ihlalde 400):**
  * - `key`: **alfanümerik başlar**, `A-Za-z0-9_-`, en çok **64** karakter,

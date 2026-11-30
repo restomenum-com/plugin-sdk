@@ -1,4 +1,4 @@
-// table.deleted — Masa hesabı KAPANMADAN başka bir hesaba DEVREDİLDİ ve dokümanı kaldırıldı (canlı).
+// table.deleted — Masa hesabı KAPANMADAN başka bir hesaba DEVREDİLDİ ve dokümanı kaldırıldı.
 //
 // Neden ayrı bir tip: `table.updated` göndermek "hâlâ açık ve boş" demek olurdu; `table.closed`
 // göndermek "satış kapandı" demek — ikincisi taşınan hesabı satış sayıp CİROYU ÇİFTLER.

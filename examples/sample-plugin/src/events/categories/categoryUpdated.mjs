@@ -1,5 +1,5 @@
 // src/events/categories/categoryUpdated.mjs
-// category.updated — Kategori güncellendi (canlı). Başlık/sıra/aktiflik/dil değişti (tam snapshot, diff değil).
+// category.updated — Kategori güncellendi. Başlık/sıra/aktiflik/dil değişti (tam snapshot, diff değil).
 // envelope.data (gerçek): { id, title, image(CDN URL|null), rank, active, languages }
 // NOT: event payload'ı `color` DÖNDÜRMEZ (yalnız API categories/list/get'te var); `languages` gelir.
 // Önerilen scope: products:read.

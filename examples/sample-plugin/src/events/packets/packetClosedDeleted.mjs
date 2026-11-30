@@ -1,4 +1,4 @@
-// packet.closed_deleted — KAPANMIŞ bir paket satışının KAYDI SİLİNDİ (canlı).
+// packet.closed_deleted — KAPANMIŞ bir paket satışının KAYDI SİLİNDİ.
 //
 // ⚠️ packet.deleted İLE KARIŞTIRMA — İKİSİ FARKLI OLAY:
 //   packet.deleted        → AÇIK hesabın başka hesaba DEVRİ (veri yaşar, sahip değişir).

@@ -1,4 +1,4 @@
-// table.closed_deleted — KAPANMIŞ bir masa satışının KAYDI SİLİNDİ (canlı).
+// table.closed_deleted — KAPANMIŞ bir masa satışının KAYDI SİLİNDİ.
 //
 // ⚠️ table.deleted İLE KARIŞTIRMA — İKİSİ FARKLI OLAY:
 //   table.deleted        → AÇIK hesabın başka hesaba DEVRİ (veri yaşar, sahip değişir).
@@ -10,7 +10,7 @@
 //
 // envelope.data: { saleId, channel, status, closedAt, deletedAt, orders[], payments[] }
 //   ⚠️ Gövde diğer hesap olaylarından FARKLI: tableId YOK, kimlik saleId'dedir; total/paid/cancels yok.
-//   saleId KAPANIŞ KAYDININ kimliğidir → storno hedefini bununla bul. ⏳ Artık kapanış olayının
+//   saleId KAPANIŞ KAYDININ kimliğidir → storno hedefini bununla bul. Artık kapanış olayının
 //   data.uuid'si ile eşleşir; data.tableId ile DEĞİL (o alan masa slug'ı oldu — kırıcı düzeltme).
 //   orders[]/payments[] silinmeden ÖNCEKİ TAM kayıttır — kayıt silindiği için tables/get ile ARTIK
 //   ÇEKEMEZSİN; arşivin bu gövdedir, sakla.

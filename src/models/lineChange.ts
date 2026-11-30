@@ -1,6 +1,6 @@
 // `table.updated` / `packet.updated` → `data.lineChanges` — SATIR DÜZEYİ delta bloğu.
 //
-// ⏳ **SANDBOX'ta canlı, PRODUCTION'a dağıtılmadı.** Alan OPSİYONELDİR: yalnız satır düzeyinde bir şey
+// Alan OPSİYONELDİR: yalnız satır düzeyinde bir şey
 // değiştiğinde konur → `data.lineChanges ?? []` ile oku, yokluğu hata sayma.
 //
 // NEDEN: satış olayları **tam durum** yayınlar (`orders[]`) ve bu upsert sözleşmesi DEĞİŞMİYOR. Ama
@@ -12,6 +12,10 @@
 // `orders[]` allowlist'inden geçmez. Devirde zincir kapanır: kaynakta `removed` + `movedTo`, hedefte
 // `created` + `movedFrom`. (TAM taşımada kaynak dokümanı silindiği için delta yoktur; `*.deleted`
 // zaten `movedTo` taşır.)
+//
+// ⚠️ `movedTo` **İKİ YERDE** gelir: (1) satır TAMAMEN ayrıldıysa `removed` + `removeReason:'moved'`;
+// (2) satırın YALNIZ BİR KISMI devredildiyse `updated` + `movedQuantity` — satır kalan adetle
+// satışta DURMAYA DEVAM EDER.
 //
 // Yayınlandığı yerler: kalem ekleme/düzenleme/iptal/indirim/kuver · tahsilat ekleme ve iptali ·
 // hesap bölme/masa taşıma/birleştirme (tam ve kısmi) · dört eklenti yazma ucu · cari hesaba devir ·
@@ -74,7 +78,10 @@ export interface LineMovedFrom {
   [extra: string]: unknown;
 }
 
-/** Devir hedefi (`op: "removed"` + `removeReason: "moved"`). */
+/**
+ * Devir hedefi. **İki girdide** görünür: `removed` + `removeReason: "moved"` (satırın tamamı ayrıldı)
+ * ve `updated` + `movedQuantity` (satırın **bir kısmı** devredildi, kalanı satışta durur).
+ */
 export interface LineMovedTo {
   type: MovedToType;
   id: string;
@@ -103,11 +110,36 @@ export interface LineChangeCreated extends LineChangeBase {
   movedFrom?: LineMovedFrom;
 }
 
-/** Aynı `lineId`, alanlar değişti → fark kaydedilir. */
+/**
+ * Aynı `lineId`, alanlar değişti → fark kaydedilir.
+ *
+ * ⚠️ **ADET DÜŞÜŞÜ HER ZAMAN İPTAL DEĞİLDİR — kısmi devir bu daldan gelir.** Satırın **yalnız bir
+ * kısmı** başka bir satışa taşındığında satır bu satışta **kalır** (adedi düşer) ve girdi
+ * {@link LineChangeUpdated.movedTo} + {@link LineChangeUpdated.movedQuantity} taşır:
+ * düşüşün `movedQuantity` kadarı **devirdir, iptal değildir** → o adede **storno YAZMA**
+ * (hedef satışta `created` + `movedFrom` ile karşılanır).
+ */
 export interface LineChangeUpdated extends LineChangeBase {
   op: 'updated';
   before?: OrderLine;
   after?: OrderLine;
+  /**
+   * **Kısmi devir hedefi**. Varlığı "bu düşüşün bir
+   * kısmı devirdir" demektir; {@link LineChangeUpdated.movedQuantity} kaç adedin devredildiğini söyler.
+   *
+   * ⚠️ **`movedTo` YAZIM bazlıdır:** o yazımdaki tüm satır kayıpları ve adet düşüşleri devirdir
+   * (bugünkü dört çağıran — masa taşıma, hesap bölme, cariye devir ×2 — bu şarta uyar). Aynı
+   * transaction'da devirle birlikte **başka sebeple** azaltma yapan bir akış eklenirse alan satır
+   * bazına çekilecektir.
+   */
+  movedTo?: LineMovedTo;
+  /**
+   * **Devredilen ADET.** ⚠️ **Yalnız düşüş tek anlamlıyken konur:** aynı yazımda satıra bir de
+   * **iptal kaydı** düştüyse adet ayrıştırılamaz → `movedTo` yine gelir ama bu alan **konmaz**.
+   * O durumda düşüşün tamamını iptal **sayma**; iptal edilen adet için `cancelled` girdisinin
+   * `quantity`'sine bak.
+   */
+  movedQuantity?: number;
 }
 
 /**
@@ -116,10 +148,8 @@ export interface LineChangeUpdated extends LineChangeBase {
  * ⚠️ {@link LineChangeCancelled.quantity} iptal edilen **adettir**; aynı `lineId` azaltılmış adetle
  * `orders[]`'da **hâlâ aktif olabilir** → satırı komple silme, negatif kaydı yalnız bu adet kadar yaz.
  *
- * ℹ️ Tam-değiştirmede (`update-orders`) **sepette olmayan satır artık iz bırakıyor**: eskiden
- * `orders[]`'dan sessizce düşerdi (`removed`/`deleted` görünürdü), şimdi `cancels[]`'a void kaydı
- * yazılır ve burada `cancelled` olarak gelir. Kuver satırı türev olduğu için dışlanır; void kaydı
- * `plugin:<pluginId>` aktör damgası taşır.
+ * ℹ️ Eklentinin satır uçları da buraya düşer: `remove-lines` çıkan satırı, `set-line-quantity`
+ * azaltması düşen adedi **aynı `lineId`** ile `cancels[]`'a yazar ve burada `cancelled` olarak gelir.
  */
 export interface LineChangeCancelled extends LineChangeBase {
   op: 'cancelled';
@@ -164,3 +194,31 @@ export type LineChange =
   | LineChangeUpdated
   | LineChangeCancelled
   | LineChangeRemoved;
+
+/**
+ * **Bu satır değişimi storno gerektirir mi?** — mali karar tek yerde.
+ *
+ * Kural artık **tek satır değildir** (kısmi devir `removed` üretmez, `updated` + `movedTo` üretir);
+ * bu yardımcı dalların hepsini kapatır:
+ *
+ * | `op` | Sonuç | Neden |
+ * |---|---|---|
+ * | `removed` | `removeReason !== 'moved'` | devirde ciro kaybolmaz, izsiz silmede kaybolur |
+ * | `cancelled` | `true` | **adet kapsamlı** — negatif kaydı {@link LineChangeCancelled.quantity} kadar yaz |
+ * | `updated` | `false` | fark kaydedilir; **düşüşün devir kısmı** {@link LineChangeUpdated.movedQuantity}, **iptal kısmı ayrı bir `cancelled` girdisiyle** gelir |
+ * | `created` | `false` | soy alanı varsa zaten önceki kaydın devamıdır |
+ *
+ * ⚠️ **`updated` için `true` DÖNMEZ:** adet düşüşü her zaman iptal değildir. `movedTo` varsa düşüşün
+ * `movedQuantity` kadarı **devirdir** (hedef satışta `created` + `movedFrom` ile karşılanır);
+ * `movedTo` var ama `movedQuantity` yoksa (aynı yazımda iptal de düşmüş) düşüşün tamamını iptal
+ * **sayma** — storno tutarı `cancelled` girdisinin `quantity`'sinden okunur.
+ *
+ * ⚠️ **Tanımadığın `op`** için `false` döner: bloğun tamamını atma, tam durumdan yakınsamaya devam et.
+ */
+export function shouldReverse(change: LineChange | { op?: string; [k: string]: unknown }): boolean {
+  const op = (change as { op?: string }).op;
+  if (op === 'removed') return (change as LineChangeRemoved).removeReason !== 'moved';
+  if (op === 'cancelled') return true;
+  // `updated` (kısmi devir dahil) ve `created` storno üretmez — bkz. yukarıdaki tablo.
+  return false;
+}

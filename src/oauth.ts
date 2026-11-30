@@ -1,7 +1,7 @@
 // OAuth Connect token exchange — tek-kullanımlık code → kalıcı kurulum credential'ı.
 // client_secret YALNIZ sunucuda kullanılır; tarayıcıya/iframe'e asla gönderme.
 import { OAuthError } from './errors.js';
-import { resolveBaseUrl } from './config.js';
+import { normalizeEnvironment, resolveBaseUrl } from './config.js';
 import type { Environment } from './config.js';
 import type { Scope } from './catalog.js';
 
@@ -17,6 +17,21 @@ export interface InstallCredentials {
   webhookSecret: string;
   /** Kurulumda gerçekten verilen yetkiler. */
   scopes: Scope[];
+  /**
+   * Kurulumun ortamı. **Credential'ı tenant + ORTAM başına sakla:** yalnız `tenantId` ile
+   * anahtarlarsan ikinci ortamın kurulumu birincinin üzerine yazar.
+   *
+   * Yanıtta **koşulsuz** gelir (`oauthService` alanı her zaman yazar; proje değişkeni yoksa bile
+   * `production`'a düşer ve loglar) → bu yüzden **zorunlu**. Değer, imzalı webhook gövdelerindeki
+   * `environment` ile **aynı kaynaktan** gelir, yani credential'daki ortam sonradan gelen
+   * webhook'larla sapamaz; saparsa bu bir **platform hatasıdır**, entegrasyon hatası değil.
+   *
+   * ⚠️ Alan beklenmedik şekilde gelmezse (eski bir platform sürümü) SDK **varsayılana düşürmez**:
+   * isteğin fiilen gittiği ortamı kullanır — `ExchangeOptions.environment`, o da yoksa
+   * `resolveBaseUrl`'ün varsayılanı olan `sandbox`. Tek boşluk: özel `baseUrl` ile çağırıp
+   * `environment` vermediysen bu çıkarım yanlış olabilir → o kullanımda `environment`'ı da ver.
+   */
+  environment: Environment;
 }
 
 export interface ExchangeOptions {
@@ -69,7 +84,11 @@ export async function exchangeCode(
     const message = String(body.error_description ?? body.error ?? body.message ?? `token_exchange_failed_${res.status}`);
     throw new OAuthError(message, typeof body.error === 'string' ? body.error : undefined, res.status);
   }
-  // Yanıt sarmalı ({success,data}) veya düz olabilir — ikisine de hazır.
+  // ⚠️ SÖZLEŞME (koddan teyitli): BAŞARI yanıtı **DAİMA zarflıdır** — credential alanları `data`
+  // içindedir, kökte DEĞİL. HATA yanıtı ise RFC 6749 §5.2 gereği `error`/`error_description`'ı
+  // KÖKTE döner (`{success:false,message}` geri-uyum aynasıyla birlikte) — yukarıdaki hata dalı
+  // bu yüzden kökten okur. Aşağıdaki `?? body` geriye uyum için zararsız bir savunmadır; başarı
+  // yolunda ikinci dala hiçbir zaman düşmez.
   const d = ((body.data ?? body) as Record<string, unknown>) ?? {};
   return {
     tenantId: String(d.tenantId ?? ''),
@@ -79,5 +98,11 @@ export async function exchangeCode(
     apiKey: String(d.apiKey ?? ''),
     webhookSecret: String(d.webhookSecret ?? ''),
     scopes: Array.isArray(d.scopes) ? (d.scopes as Scope[]) : [],
+    // Yanıttaki değer otoriterdir; yoksa körlemesine `sandbox` demek yerine isteğin FİİLEN gittiği
+    // ortamı kullan (yanlış ortama credential yazmak bu sistemde en pahalı sessiz hatadır).
+    environment:
+      typeof d.environment === 'string'
+        ? normalizeEnvironment(d.environment)
+        : (options.environment ?? 'sandbox'),
   };
 }

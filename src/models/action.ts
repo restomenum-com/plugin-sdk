@@ -15,6 +15,19 @@ export interface ActionRequest {
   target: { type?: string; id: string };
   actor: { userId?: string; role?: string };
   /**
+   * ⚠️ **OPSİYONEL — FALLBACK ZORUNLU.** Çağıranın **arayüz dili** (işletme ayarı değil: metni
+   * OKUYACAK kişinin gördüğü dil). BCP-47 birincil alt-etiketi, küçük harf — `"de"`, `"tr"`, `"en"`.
+   * Bölge alt-etiketi **üretilmez** (`de-DE` gelmez).
+   *
+   * **Ne için:** yanıttaki `message` düğmeye basan kişinin ekranında (toast/popup) gösterilir;
+   * o metni bu dile göre yerelleştir.
+   *
+   * **Yoksa alan HİÇ GELMEZ** (`null` da değil): değer istemciden geldiği için platformun bildiği
+   * dillere whitelist ediliyor, tanınmazsa konmuyor. "Her zaman gelir" varsayma — kendi varsayılan
+   * diline düş.
+   */
+  locale?: string;
+  /**
    * Form alanları — **yalnız** `type:"form"` butonlarında ve gate (before-hook) formlarında dolu (`ui:form` scope).
    * key → alan değeri; değer tipi alan tipine göre: text/textarea/select/date → string, number → number, checkbox → boolean.
    */

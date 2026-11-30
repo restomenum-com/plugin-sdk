@@ -1,4 +1,4 @@
-// customer.payment_added — Cari hesaptan tahsilat yapıldı (canlı). Açık hesaba ödeme/tahsilat işlendi.
+// customer.payment_added — Cari hesaptan tahsilat yapıldı. Açık hesaba ödeme/tahsilat işlendi.
 // envelope.data (gerçek): { customerId, customer, amount, method, balance, orders[], note? }
 //   customer = allowlist { id, name?(PII), phone?(PII), address?(PII), total } (region OPSİYONEL).
 //   method = ödeme yöntemi (iç flag'ler çıkarılmış): { id, title } — noreport/cash gibi iç alanlar dönmez.

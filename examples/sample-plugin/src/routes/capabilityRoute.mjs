@@ -96,7 +96,19 @@ export function makeCapabilityRoute({ installStore, sentMessageStore }) {
  * ⚠️ tse.qr BYTE-KESİN taşınır (kırpma/escape/normalize YOK) ve `verified` GÖNDERİLMEZ — platform üretir.
  */
 function handleFiscal(request, sentMessageStore) {
-  const { amountsPerVatRate = [], amountsPerPaymentType = [], sale } = request.payload ?? {};
+  const { amountsPerVatRate = [], amountsPerPaymentType = [], sale, lines, linesOmitted } = request.payload ?? {};
+
+  // SATIR LİSTESİ: DSFinV-K satır ayrıntısı (ARTIKELTEXT vb.) gerekiyorsa buradan
+  // okunur; şekli kapanış gövdesindeki orders[] ile BİREBİR aynıdır. ⚠️ YA TAM YA HİÇ: 200 satırı aşan
+  // satışta liste HİÇ KONMAZ ve linesOmitted:'too_many_lines' gelir → alanın YOKLUĞUNU "satır yok"
+  // SAYMA (eksik fiş imzalarsın); ayrıntı gerekiyorsa tables/get · packets/get ile çek.
+  // KDV/tahsilat kırılımı yine amountsPerVatRate/amountsPerPaymentType'tan gelir — satır listesi onların
+  // yerine GEÇMEZ, yanlarında durur.
+  if (linesOmitted) {
+    // Gerçek sağlayıcıda: satır ayrıntısını okuma ucundan tamamla (ya da fişi satırsız basma kararını
+    // BİLİNÇLİ ver). Burada yalnız görünür kılıyoruz.
+    console.warn(`[fiscal.de] satır listesi verilmedi (${linesOmitted}) — ayrıntı okuma ucundan çekilmeli`);
+  }
 
   // SATIŞ ANAHTARI: tipli referanstan kurulur (`packet:pkt_123`). Elle string birleştirme YOK —
   // tip öneki atlanırsa adı "5" olan masa ile id'si "5" olan paket aynı Vorgang sanılır.

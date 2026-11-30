@@ -14,6 +14,8 @@ export const config = {
   clientSecret: process.env.CLIENT_SECRET || '',
   // Bu sunucunun herkese açık https kökü (manifest webhookUrl/connectUrl ile aynı registered domain)
   publicUrl: (process.env.PUBLIC_URL || `http://localhost:${port}`).replace(/\/+$/, ''),
+  // (ops.) Geliştirme tetiği POST /test/messaging-send için parola (≥32 karakter). Tanımlı değilse uç KAPALI.
+  testSendToken: process.env.TEST_SEND_TOKEN || '',
   // İmza replay penceresi SDK varsayılanıdır (±5 dk, SIGNATURE_TOLERANCE_SEC) — burada ayar gerekmez.
 };
 

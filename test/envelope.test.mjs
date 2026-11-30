@@ -25,6 +25,8 @@ const envelope = (extra = {}) =>
 test('zarf: tanınan alanlar doğrulanıp normalize edilir', () => {
   const e = parseEnvelope(envelope({
     actor: { type: 'staff', userId: 'u1', role: 'manager' },
+    // origin SÖZLEŞMEDEN ÇIKTI (platform göndermiyor) ama eşleyici BİLEREK duruyor: gövde imzalıdır,
+    // gelirse tüketiciye ulaşmalı. Bu iddiayı silme — "artık gelmiyor" ≠ "gelirse düşür".
     origin: { deviceId: 'dev_9' },
     sequence: 7,
     sequenceScope: 'sq_a4986bceec55e411a69ebf3a',

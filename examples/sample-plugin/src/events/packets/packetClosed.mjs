@@ -1,9 +1,9 @@
-// packet.closed — Paket kapatıldı (canlı). Paket teslim edilip finansal kapanış oldu.
+// packet.closed — Paket kapatıldı. Paket teslim edilip finansal kapanış oldu.
 // envelope.id = packetclosed_<serverId><packetId> (deterministik → dedup'ta kullanışlı).
 // envelope.data (gerçek): { packetId, docNo, channel("PACKET"…), entegrasyon(string kanal kodu), status("Delivered"…), note?, paymentNote?, total, paid, totalDiscount, orders[], customer?(PII) }
 // SATIR KİMLİĞİ + KORELASYON ALANLARI:
 //   satış düzeyi: type = 'dine_in'|'takeaway'|'delivery' | null ("bilinmiyor"; bir biçime DÜŞÜRÜLMEZ)
-//   orders[]:  lineId (= id; eski satırlarda null) · metadata (yoksa null)
+//   orders[]:  lineId (= id; HER satırda dolu) · productId (katalog ürün kimliği; yoksa null) · metadata (yoksa null)
 //   payments[]: lineId (KALICI satır kimliği; yoksa null — payments[].id'ye FALLBACK YOK) · metadata
 //   metadata = YAZAR DAMGALI [{ key, value, by }] DİZİSİ (düz map DEĞİL) → kendi öğelerini `by` ile AYIKLA.
 //   Görünürlük: orders:read YETERLİ, müşteri-PII rızası GEREKMEZ ve alan push gövdesinden SİLİNMEZ.

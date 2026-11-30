@@ -83,6 +83,7 @@ export const EVENT_TYPES = [
   'packet.closed_deleted',
   'packet.cancelled',
   'packet.status_changed',
+  'packet.close_aborted',
   'product.created',
   'product.updated',
   'product.deleted',
@@ -105,12 +106,20 @@ export const EVENT_TYPES = [
   'purchase.granted',
   'messaging.message.status',
   'invoice.status',
+  'terminal.enrolled',
+  // Satış kilidi açıldı — YALNIZ kilidin sahibine gider (bkz. models/saleLock).
+  'sale.unlocked',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
 export const SCOPES = [
   'orders:read',
   'orders:write',
+  'payments:write',
+  // Satış kilidi koyma/açma — YÜKSEK YETKİ (bkz. client.tables.lock / client.packets.lock).
+  'sales:lock',
+  'terminals:read',
+  'terminals:write',
   'products:read',
   'products:write',
   'packets:status',
@@ -131,12 +140,14 @@ export const SCOPES = [
   'ui:widget',
   'ui:nav',
   'ui:page',
+  'printer:print',
+  'printer:drawer',
 ] as const;
 export type Scope = (typeof SCOPES)[number];
 
 /** PII scope'ları — kurulumda açık dataConsent gerektirir. */
 /**
- * ⏳ **KIRICI (sandbox'ta canlı, production'a dağıtılmadı): PII scope'ları VERİ SINIFINA GÖRE AYRILDI.**
+ * **KIRICI: PII scope'ları VERİ SINIFINA GÖRE AYRILDI.**
  *
  * Önce müşteri ve personel scope'ları aynı torbadaydı ve redaction **tek bayrağa** bakıyordu →
  * yalnız `users:read` onaylatan bir eklenti, `customers:read` hiç istemeden müşterinin adını,
@@ -171,6 +182,7 @@ export const LIFECYCLE_TYPES = [
   'delivery.restored',
   'delivery.disabled',
   'delivery.throttled',
+  'delivery.exhausted',
 ] as const;
 export type LifecycleType = (typeof LIFECYCLE_TYPES)[number];
 
@@ -218,17 +230,32 @@ export function piiClassOf(scope: string): PiiClass | null {
 }
 
 /** Eklentiler-arası yetenekler (Faz 4). Türetilmiş scope: capability:<id>:consume|provide. */
+
+// ── Ödeme terminali pazarları (§16.1 ayna) — sağlayıcı hangi pazara hizmet ettiğini beyan eder ──
+// Enum, serbest metin DEĞİL: 'tr' gibi bir yazım hatası yanlış mali profili sessizce uygulardı.
+// Beyan etmeyen sağlayıcı hiçbir terminale bağlanamaz (runtime 424 plugin.payment.providerMarketMismatch).
+export const MARKETS = ['TR', 'EU'] as const;
+export type Market = (typeof MARKETS)[number];
+export const MARKET_LABELS: Record<Market, string> = {
+  TR: 'Türkiye — mali kalem dökümü ZORUNLU, artımlı ödeme, VKN/fatura no müşteri kaydından türetilir',
+  EU: 'Yurt dışı — kalem dökümü yok, tek seferlik tam tutar ödeme',
+};
+/** Pazar beyanı YALNIZ bu capability için anlamlıdır. */
+export const MARKET_CAPABILITY = 'payment.terminal';
+
 export const CAPABILITIES = [
   { id: 'messaging.send', pii: true },
   { id: 'notify.staff', pii: false },
   { id: 'invoice.issue', pii: false },
   // Mali fişleme (DE/KassenSichV) — provide scope'u kapanış gate'inde tse.* receiptExtras sahipliği verir.
   { id: 'fiscal.de', pii: false },
+  // Ödeme terminali — provide scope'u `payments/status` ucuna (sonuç bildirimi) erişim verir.
+  { id: 'payment.terminal', pii: false },
 ] as const;
 export type CapabilityId = (typeof CAPABILITIES)[number]['id'];
 
 /**
- * `messaging.send` için **platform-sahipli** şablon sözlüğü (canlı katalogda 7 şablonla yayında).
+ * `messaging.send` için **platform-sahipli** şablon sözlüğü (platform kataloğunda 7 şablon).
  *
  * NEDEN: WhatsApp gibi kanallar işletme-başlatımlı mesajlarda **önceden onaylı şablon** ister; ama
  * tüketici tasarım gereği sağlayıcıyı bilmez → sağlayıcı-tanımlı bir `template.id` veremez. Çözüm
@@ -240,9 +267,8 @@ export type CapabilityId = (typeof CAPABILITIES)[number]['id'];
  * önceden kayıtlı bir nesneyi adıyla çağırmak zorunda olduğu** yerlerde. `notify.staff` ve
  * `invoice.issue` bunu gerektirmez (serbest içerik / veriyi tüketici tam verir).
  *
- * ⚠️ DURUM: sözlük **henüz canlı değildir** — relay tarafında doğrulama (`templateUnsupported`)
- * Restomenum runtime'ına geçene kadar bu id'ler derleme-zamanı güvenliği ve sağlayıcı beyanı
- * içindir; canlı garanti vermez. `template.id` geriye dönük uyum için serbest string kabul etmeye
+ * Relay kuralı: sağlayıcı şablon beyan ettiyse, beyanında olmayan sözlük id'si 400 `plugin.messaging.templateUnsupported` alır; sağlayıcı çağrılmaz.
+ * Beyan yoksa ya da id sözlük dışıysa istek geçer. `template.id` geriye dönük uyum için serbest string kabul etmeye
  * devam eder (sağlayıcıyı bildiğin kurulumlarda kendi id'ni kullanabilirsin).
  */
 export const MESSAGE_TEMPLATES = [

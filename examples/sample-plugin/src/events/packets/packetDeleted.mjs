@@ -1,4 +1,4 @@
-// packet.deleted — Paket hesabı KAPANMADAN devredildi ve dokümanı kaldırıldı (canlı).
+// packet.deleted — Paket hesabı KAPANMADAN devredildi ve dokümanı kaldırıldı.
 // Tipik senaryo: satırlar müşterinin CARİ HESABINA aktarıldı (deleteReason:"moved_to_account",
 // movedTo:{ type:"customer", id }) ya da iki paket birleştirildi ("merged").
 //

@@ -6,8 +6,17 @@ import { ApiError } from '../errors.js';
 import { resolveBaseUrl } from '../config.js';
 import type { Environment } from '../config.js';
 import type { Customer, CustomerPage } from '../models/customer.js';
-import type { Packet, PacketSummary, PacketCreateResult, PacketUpdateResult, PacketOrdersResult, PacketPaymentsResult, CreatePacketInput, UpdatePacketOrdersInput, UpdatePacketPaymentsInput } from '../models/packet.js';
-import type { Table, TableSummary, FloorPlanSection, CreateTableInput, TableCreateResult, TableOrdersResult, TablePaymentsResult, UpdateTableOrdersInput, UpdateTablePaymentsInput } from '../models/table.js';
+import type { Terminal, DeclareCapabilitiesInput, DeclaredCapabilities, SetupTerminalInput, TerminalSetupResult } from '../models/terminal.js';
+import { parseTerminalList, parseDeclaredCapabilities, parseTerminalSetupResult } from '../models/terminal.js';
+import type { Packet, PacketSummary, PacketCreateResult, PacketUpdateResult, PacketPaymentsResult, CreatePacketInput, UpdatePacketPaymentsInput, PaymentStatusInput, PaymentStatusResult, ConnectorCodeResult, Connector, RevokeConnectorInput, ConnectorRevokeResult } from '../models/packet.js';
+import type { Table, TableSummary, FloorPlanSection, CreateTableInput, TableCreateResult, TablePaymentsResult, UpdateTablePaymentsInput, UpdateTableInput, TableUpdateResult } from '../models/table.js';
+import { parseTableUpdateResult } from '../models/table.js';
+import type { AddLinesInput, SetLineQuantityInput, RemoveLinesInput, SaleLineResult } from '../models/saleLineOps.js';
+import { parseSaleLineResult } from '../models/saleLineOps.js';
+import type { TableLockInput, TableUnlockInput, PacketLockInput, PacketUnlockInput, SaleLockResult } from '../models/saleLock/saleLock.js';
+import { parseSaleLockResult, withMappedSaleLock, parseSaleOperationLockInfo } from '../models/saleLock/saleLock.js';
+import type { ValidationResult } from '../models/validation.js';
+import { parseValidationResult } from '../models/validation.js';
 import type { Product } from '../models/product.js';
 import type { Category } from '../models/category.js';
 import type { PaymentMethod } from '../models/paymentMethod.js';
@@ -81,14 +90,44 @@ export class RestomenumClient {
       headers,
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
     });
-    const json = (await res.json().catch(() => ({}))) as Record<string, unknown>;
-    if (res.status === 429) {
-      const retryAfter = Number(res.headers.get('retry-after'));
-      throw new ApiError('plugin.rateLimited', 429, 'plugin.rateLimited', Number.isFinite(retryAfter) ? retryAfter : undefined);
+    const parsed: unknown = await res.json().catch(() => undefined);
+    // Gövde okunamayabilir ya da `null`/dizi/sayı olabilir: alanları okumadan önce nesne olduğu doğrulanır.
+    const isObjectBody = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
+    // Hata yanıtında bozuk gövde boş sayılır → durum + Retry-After yine ApiError'a gider.
+    const json: Record<string, unknown> = isObjectBody ? (parsed as Record<string, unknown>) : {};
+    // Başarı yanıtında bozuk gövde başarı SAYILMAZ (ör. silme sonucu doğrulanamadan "tamam" dönmesin).
+    // ⚠️ Sonuç BELİRSİZDİR: yazım sunucuda olmuş olabilir → çağıran bunu "reddedildi" değil, ağ hatası
+    // gibi ele alıp AYNI idempotency anahtarıyla yeniden denemeli (errorCode ile ayırt edilir).
+    if (res.ok && !isObjectBody) {
+      throw new ApiError('invalid_response_body', res.status, 'invalid_response_body', undefined, { errorCode: 'invalid_response_body' });
     }
     if (!res.ok || json.success === false) {
-      const code = typeof json.message === 'string' ? json.message : undefined;
-      throw new ApiError(code ?? `http_${res.status}`, res.status, code);
+      // 429 de ortak yoldan geçer: gövdesi `internal` + `errorClass:quota` olan 429 hız sınırı DEĞİLDİR,
+      // sınıfı ve `retryable` kararı korunmalı. Gövdede kod yoksa 429 eski davranışla `plugin.rateLimited` olur.
+      const bodyCode = typeof json.message === 'string' ? json.message : undefined;
+      const code = bodyCode ?? (res.status === 429 ? 'plugin.rateLimited' : undefined);
+      // Başlık yoksa süre uydurulmaz (`Number(null)` 0 verirdi).
+      const retryAfterHeader = res.headers.get('retry-after');
+      // Boş başlık da "yok" sayılır (`Number('')` 0 verirdi → beklemeden yeniden deneme).
+      const retryAfterNum = retryAfterHeader === null || retryAfterHeader.trim() === '' ? NaN : Number(retryAfterHeader);
+      const retryAfter = Number.isFinite(retryAfterNum) && retryAfterNum >= 0 ? retryAfterNum : undefined;
+      // Satır uçları ayrı bir makine `code`'u (+ çakışmada `currentRevision`) taşır — bkz. ApiError.
+      const errorCode = typeof json.code === 'string' ? json.code : undefined;
+      const currentRevision = typeof json.currentRevision === 'number' && Number.isInteger(json.currentRevision) ? json.currentRevision : undefined;
+      // Terminal ayar yazımları: `409 plugin.terminal.staleWrite` saklanan sürümü taşır.
+      const currentSettingsVersion = Number.isSafeInteger(json.currentSettingsVersion) ? (json.currentSettingsVersion as number) : undefined;
+      // Sınıf + açık yeniden deneme kararı korunur (ör. terminals/setup `internal` yanıtı).
+      const errorClass = typeof json.errorClass === 'string' ? json.errorClass : undefined;
+      const retryable = typeof json.retryable === 'boolean' ? json.retryable : undefined;
+      // Satış kilidi 409'ları: diğer uçların reddi `lock`, kilit uçlarının çakışmaları ek alan taşır.
+      const saleOperationLock = parseSaleOperationLockInfo(json.lock);
+      const currentDocumentNo = typeof json.currentDocumentNo === 'string' ? json.currentDocumentNo : undefined;
+      const paymentIds = Array.isArray(json.paymentIds) ? json.paymentIds.filter((x): x is string => typeof x === 'string') : undefined;
+      const device = typeof json.device === 'string' ? json.device : undefined;
+      throw new ApiError(code ?? errorCode ?? `http_${res.status}`, res.status, code, retryAfter, {
+        errorCode, currentRevision, currentSettingsVersion, errorClass, retryable,
+        saleOperationLock, currentDocumentNo, paymentIds, device,
+      });
     }
     return json;
   }
@@ -99,7 +138,8 @@ export class RestomenumClient {
   /**
    * Yazma uçları İKİ ŞEKİL kullanır (platform sözleşmesi "Yanıt zarfı"):
    * - **okuma zarfı**: `{ success: true, data: … }` → `data` açılır,
-   * - **yazma zarfı**: `{ ok: true, tableId, total }` gibi **DÜZ** gövde → `data` YOKTUR.
+   * - **yazma zarfı**: ⚠️ DÜZELTİLDİ — yazma uçları da okuma zarfını kullanır
+   *   (`{ success:true, data:{…} }`); `ok` modül-içi alandır, HTTP sınırına ÇIKMAZ.
    *
    * Koşulsuz `j.data` açmak ikinci şekilde **`undefined` döndürüyordu** (hesap yazma uçlarının
    * hepsi bu şekli kullanır). Bu yüzden `data` varsa açılır, yoksa gövde olduğu gibi döner.
@@ -108,12 +148,26 @@ export class RestomenumClient {
     return this.#requestEnvelope('POST', path, body).then((j) => ('data' in j ? (j.data as T) : (j as T)));
   }
 
+  /**
+   * `#get` + **açık eşleyici** (§18.4). `as T` iddiasının aksine gövde gerçekten doğrulanır:
+   * zorunlu alan yoksa `TypeError`, tanınmayan üst-seviye alan taşınır.
+   */
+  #getMapped<T>(path: string, map: (raw: unknown) => T): Promise<T> {
+    return this.#requestEnvelope('GET', path).then((j) => map(j.data));
+  }
+
+  /** `#post` + açık eşleyici — bkz. {@link RestomenumClient.#getMapped}. */
+  #postMapped<T>(path: string, body: unknown, map: (raw: unknown) => T): Promise<T> {
+    return this.#requestEnvelope('POST', path, body).then((j) => map('data' in j ? j.data : j));
+  }
+
   // ── Paketler (delivery) ──
   readonly packets = {
     /** Açık paket ÖZETLERİ (itemCount; orders/customer yok). */
     open: (): Promise<PacketSummary[]> => this.#get('/plugin-api/packets/open'),
     /** Dolu paket (orders + PII-gated customer). */
-    get: (packetId: string): Promise<Packet> => this.#get(`/plugin-api/packets/get?packetId=${encodeURIComponent(packetId)}`),
+    get: (packetId: string): Promise<Packet> =>
+      this.#getMapped(`/plugin-api/packets/get?packetId=${encodeURIComponent(packetId)}`, (raw) => withMappedSaleLock<Packet>(raw)),
     /**
      * Yeni paket → { packetId } (detayı get ile çek). `cart[]` satırı: {@link CartLine}
      * (ops. `taxRate` · `lineId` · `metadata`); `payments[]` satırı: {@link PaymentWriteLine}
@@ -122,10 +176,113 @@ export class RestomenumClient {
     create: (body: CreatePacketInput): Promise<PacketCreateResult> => this.#post('/plugin-api/packets/create', body),
     /** Allowlist alan güncelle → { packetId, updated[] }. `type` ({@link SaleType}) da güncellenebilir. */
     update: (body: unknown): Promise<PacketUpdateResult> => this.#post('/plugin-api/packets/update', body),
-    /** Cart full-replace → { packetId, total }. Satır: {@link CartLine} (ops. `taxRate`·`lineId`·`metadata`). */
-    updateOrders: (body: UpdatePacketOrdersInput): Promise<PacketOrdersResult> => this.#post('/plugin-api/packets/update-orders', body),
-    /** Payments full-replace → { packetId, paid }. Satır: {@link PaymentWriteLine} (ops. `lineId`·`metadata`). */
+    /**
+     * `packets/create` gövdesini **YAZMADAN** doğrula → `{ dryRun, valid, findings[], totals? }`.
+     * Bulgu varsa da HTTP 200 (`valid:false`); hiçbir şey yazılmaz. Hız kovası `validate` (yazma kotasını yemez).
+     */
+    validate: (body: CreatePacketInput): Promise<ValidationResult> => this.#postMapped('/plugin-api/packets/validate', body, parseValidationResult),
+    /**
+     * Açık pakete **satır ekle** (her öğe yeni satır; mevcut satırlara dokunulmaz) → {@link SaleLineResult}.
+     * Kapalı/olmayan paket → 404 `packet_not_open` (paket AÇILMAZ). Olay: `packet.updated` (`order_added`).
+     */
+    addLines: (input: AddLinesInput): Promise<SaleLineResult> => this.#postMapped('/plugin-api/packets/add-lines', input, parseSaleLineResult),
+    /**
+     * Tek satırın **adedini değiştir** (birim fiyat korunur). Azaltmada düşen adet aynı `lineId` ile
+     * iptal kaydı olur. Olay: `packet.updated` (`order_updated`).
+     */
+    setLineQuantity: (input: SetLineQuantityInput): Promise<SaleLineResult> => this.#postMapped('/plugin-api/packets/set-line-quantity', input, parseSaleLineResult),
+    /** Satırları **çıkar** (iptal kaydı olarak tutulur). Olay: `packet.updated` (`order_cancelled`). */
+    removeLines: (input: RemoveLinesInput): Promise<SaleLineResult> => this.#postMapped('/plugin-api/packets/remove-lines', input, parseSaleLineResult),
+    /**
+     * Ödeme yazma → `{ packetId, paid, replayed? }`. Satır: {@link PaymentWriteLine} (ops. `lineId`·`metadata`).
+     * `mode` ({@link PaymentWriteMode}) varsayılan `"replace"` (full replace); `"append"` 🧪 yalnız sandbox.
+     */
     updatePayments: (body: UpdatePacketPaymentsInput): Promise<PacketPaymentsResult> => this.#post('/plugin-api/packets/update-payments', body),
+    /**
+     * Açık paketin seçilen işlemlerini **kilitle** → {@link SaleLockResult}. Scope `sales:lock` (YÜKSEK YETKİ).
+     * Aynı belge için ikinci çağrı listeyi DEĞİŞTİRİR. 409 kodları: {@link SALE_LOCK_ERROR_CODES}.
+     */
+    lock: (input: PacketLockInput): Promise<SaleLockResult> => this.#postMapped('/plugin-api/packets/lock', input, parseSaleLockResult),
+    /** Kendi kilidini aç (`operations` yoksa tamamı) → {@link SaleLockResult}. */
+    unlock: (input: PacketUnlockInput): Promise<SaleLockResult> => this.#postMapped('/plugin-api/packets/unlock', input, parseSaleLockResult),
+  };
+
+  // ── Ödeme terminali — SAĞLAYICI yüzeyi (capability:payment.terminal:provide) ──
+  readonly payments = {
+    /**
+     * Tahsilat sonucunu/ilerlemesini bildir → `{ recorded, state }`.
+     *
+     * ⚠️ **Ucun adresini KODA GÖMME** — komut gövdesindeki `payload.callbackUrls.status`'tan oku;
+     * gömersen sandbox sonucunu production'a gönderme riskini kendin yaratırsın. Adresi override
+     * etmek için `baseUrl` ile ayrı bir istemci kur.
+     *
+     * ⚠️ Dönen `recorded:false` HATA DEĞİLDİR (bayat/sırasız event) — **retry etme**.
+     *
+     * ⚠️ Jenerik `capabilities/payment.terminal/status` yolu **404**'tür ve bu kasıtlıdır: o yol 25 sn
+     * sonra sağlayıcıyı yeniden çağırırdı = karttan ikinci çekim.
+     */
+    status: (body: PaymentStatusInput): Promise<PaymentStatusResult> => this.#post('/plugin-api/payments/status', body),
+  };
+
+  // ── Terminaller — KURULUM anahtarıyla (cihaz oturum JWT'si DEĞİL; bkz. models/terminal.ts) ──
+  readonly terminals = {
+    /**
+     * Kendi cihazlarına bağlı terminalleri döner. `terminalId`'yi öğrenebileceğin **tek** uçtur.
+     *
+     * ⚠️ Sahiplik süzgeci **sayıyı bile** gizler: başkasının terminali listede yoktur, "var ama
+     * göremiyorsun" diye bir işaret de yoktur. Boş liste "hiç terminal yok" demek değildir.
+     * ⚠️ `busy` alanını cihazın müsaitliği sanma — {@link Terminal.busy}.
+     *
+     * Scope: `terminals:read` (yoksa `403 plugin.scope.denied`).
+     */
+    list: (): Promise<Terminal[]> => this.#getMapped('/plugin-api/terminals/list', parseTerminalList),
+    /**
+     * Bir terminalin hangi işlemleri karşıladığını **beyan et** → yazılan hâli döner.
+     *
+     * ⚠️ Sözlük SABİT ({@link TERMINAL_CAPABILITIES}) ve **fail-closed**: tanınmayan tek bir değer
+     * tüm isteği reddettirir (`400 plugin.terminal.capabilitiesUnknown`, hangi değerler olduğu
+     * `fields` dizisinde). Kendi listeni göndermeden önce {@link isTerminalCapability} ile süz.
+     * ⚠️ Terminal yoksa **veya senin değilse** ayırt edilmeden `404 plugin.terminal.notFound` —
+     * `404`'ü "terminal silinmiş" diye okuma.
+     * ⚠️ Dönen liste gönderdiğinle **birebir aynı olmayabilir**; kaydını yanıttan güncelle.
+     */
+    capabilities: (input: DeclareCapabilitiesInput): Promise<DeclaredCapabilities> =>
+      this.#postMapped('/plugin-api/terminals/capabilities', input, parseDeclaredCapabilities),
+    /**
+     * Terminalin ödeme yöntemini yaz (panel ayarı). Gövde YALNIZ `terminalId`, `paymentMethodId`,
+     * `settingsVersion?` — `market` gönderme (`400 plugin.payment.unknownField`).
+     * ⚠️ `409 plugin.terminal.staleWrite` → {@link ApiError.currentSettingsVersion}; eski içeriği yalnız
+     * numarayı büyüterek yeniden gönderme. Scope: `terminals:write`.
+     */
+    setup: (input: SetupTerminalInput): Promise<TerminalSetupResult> =>
+      this.#postMapped('/plugin-api/terminals/setup', input, parseTerminalSetupResult),
+  };
+
+  // ── Ödeme cihazları — her eklenti YALNIZ kendi cihazlarını yönetir (sahiplik kayıt kodundan gelir) ──
+  readonly connectors = {
+    /**
+     * Yeni cihaz için kayıt kodu üret → `{ code, expiresAt }`. Gövde istemez.
+     * Kodu üreten eklenti, o kodla kaydolan cihazın **sahibi** olur.
+     *
+     * ⚠️ Kod **10 dakika** geçerli ve **tek kullanımlık** — kullanıcıya göstermeden hemen önce üret.
+     * Scope: `terminals:write` (**ELEVATED**: restorana gerçek tahsilat yapacak cihaz bağlama izni).
+     */
+    code: (): Promise<ConnectorCodeResult> => this.#post('/plugin-api/connectors/code', {}),
+    /**
+     * **Kendi** cihazlarını listele. Başka sağlayıcıların cihazları listede YER ALMAZ.
+     *
+     * ⚠️ Bu "aktif cihazlar" listesi DEĞİL: iptal edilenler `status:"disabled"` olarak kalır
+     * (denetim izi) — filtrelemek sana ait. Scope: `terminals:read`.
+     */
+    list: (): Promise<Connector[]> => this.#get('/plugin-api/connectors/list'),
+    /**
+     * Cihazı devre dışı bırak → `{ connectorId, status:"disabled" }`. **Silmez.**
+     *
+     * ⚠️ Başkasının cihazı **404 `plugin.connector.notFound`** döner — `forbidden` DEĞİL, kasıtlı:
+     * 403/404 farkı "bu id var mı?" oracle'ı olurdu. Kendi kodunda **404'ü "silinmiş" sayma**.
+     * Scope: `terminals:write` (ELEVATED).
+     */
+    revoke: (body: RevokeConnectorInput): Promise<ConnectorRevokeResult> => this.#post('/plugin-api/connectors/revoke', body),
   };
 
   // ── Masalar (dine-in) — kimlik AYRI: tableId/tableName (packetId DEĞİL). open=özet · get=dolu · layout=kat planı ──
@@ -133,20 +290,45 @@ export class RestomenumClient {
     /** Açık masa ÖZETLERİ (itemCount; orders yok). */
     open: (): Promise<TableSummary[]> => this.#get('/plugin-api/tables/open'),
     /** Dolu masa hesabı (orders + totaller). */
-    get: (id: string): Promise<Table> => this.#get(`/plugin-api/tables/get?id=${encodeURIComponent(id)}`),
+    get: (id: string): Promise<Table> =>
+      this.#getMapped(`/plugin-api/tables/get?id=${encodeURIComponent(id)}`, (raw) => withMappedSaleLock<Table>(raw)),
     /** Kat planı: bölümler → masalar (id+ad). */
     layout: (): Promise<FloorPlanSection[]> => this.#get('/plugin-api/tables/layout'),
     /**
      * Dine-in masa AÇ (QR self-order / kiosk) → { tableId, docNo, total }.
      * tableId layout'tan gelmeli (uydurulamaz → 400); masa zaten açıksa 409 (mevcut adisyona dokunulmaz).
      * cart opsiyonel (boşsa siparişsiz açılır, kuver uygulanmaz); fiyat/kuver/total otoritesi platformdadır.
-     * Scope: orders:write (+ layout için orders:read). Kapatma yetkisi YOKTUR.
+     * Scope: orders:write (+ layout için orders:read). Kapatma yetkisi YOKTUR. Kalem eklemek için `addLines`.
      */
     create: (body: CreateTableInput): Promise<TableCreateResult> => this.#post('/plugin-api/tables/create', body),
-    /** Açık masa cart full-replace → { tableId, total }. Satır: {@link CartLine} (ops. `taxRate`·`lineId`·`metadata`). */
-    updateOrders: (body: UpdateTableOrdersInput): Promise<TableOrdersResult> => this.#post('/plugin-api/tables/update-orders', body),
-    /** Açık masa payments full-replace → { tableId, paid }. Satır: {@link PaymentWriteLine} (ops. `lineId`·`metadata`). */
+    /**
+     * `tables/create` gövdesini **YAZMADAN** doğrula → `{ dryRun, valid, findings[], totals? }`. Masaya özgü
+     * bulgular: `table_not_in_floor_plan`, `table_already_open`. Masa açılmaz, belge numarası yakılmaz.
+     */
+    validate: (body: CreateTableInput): Promise<ValidationResult> => this.#postMapped('/plugin-api/tables/validate', body, parseValidationResult),
+    /**
+     * Açık masanın **notunu / kişi sayısını** güncelle → {@link TableUpdateResult}. Kişi sayısı kuveri
+     * yeniden kurar. Masa yoksa 404 (masa açılmaz); kilitli ya da mali belgeli masada 409.
+     */
+    update: (input: UpdateTableInput): Promise<TableUpdateResult> => this.#postMapped('/plugin-api/tables/update', input, parseTableUpdateResult),
+    /**
+     * Açık masaya **satır ekle** → {@link SaleLineResult} (paket ile aynı sözleşme). Kuver yeniden kurulur.
+     * Kapalı/olmayan masa → 404 `table_not_open`. Süreli ürünlü masada 400 `timer_not_supported`.
+     */
+    addLines: (input: AddLinesInput): Promise<SaleLineResult> => this.#postMapped('/plugin-api/tables/add-lines', input, parseSaleLineResult),
+    /** Tek satırın adedini değiştir (paket ile aynı kurallar). */
+    setLineQuantity: (input: SetLineQuantityInput): Promise<SaleLineResult> => this.#postMapped('/plugin-api/tables/set-line-quantity', input, parseSaleLineResult),
+    /** Satırları çıkar (kuver ve son ürün satırı çıkarılamaz). */
+    removeLines: (input: RemoveLinesInput): Promise<SaleLineResult> => this.#postMapped('/plugin-api/tables/remove-lines', input, parseSaleLineResult),
+    /**
+     * Açık masa ödeme yazma → `{ tableId, paid, replayed? }`. Satır: {@link PaymentWriteLine}.
+     * `mode` ({@link PaymentWriteMode}) varsayılan `"replace"`; `"append"` 🧪 yalnız sandbox.
+     */
     updatePayments: (body: UpdateTablePaymentsInput): Promise<TablePaymentsResult> => this.#post('/plugin-api/tables/update-payments', body),
+    /** Açık masanın seçilen işlemlerini kilitle (paket ile aynı sözleşme). Scope `sales:lock`. */
+    lock: (input: TableLockInput): Promise<SaleLockResult> => this.#postMapped('/plugin-api/tables/lock', input, parseSaleLockResult),
+    /** Kendi kilidini aç (`operations` yoksa tamamı). */
+    unlock: (input: TableUnlockInput): Promise<SaleLockResult> => this.#postMapped('/plugin-api/tables/unlock', input, parseSaleLockResult),
   };
 
   // ── Ürünler ──

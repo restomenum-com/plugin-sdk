@@ -29,6 +29,16 @@ export class InstallStore {
    *
    * @param {string} tenantId @param {string} [environment]
    */
+  /**
+   * Ortamdaki TEK kurulum (geliştirme tetiği için — tenantId bilinmeden). Birden çok ya da hiç yoksa null:
+   * belirsizken tahmin edilmez.
+   * @param {string} environment
+   */
+  soleInstall(environment) {
+    const matches = [...this.#byKey.values()].filter((i) => i.environment === environment);
+    return matches.length === 1 ? matches[0] : null;
+  }
+
   find(tenantId, environment) {
     if (environment) return this.#byKey.get(InstallStore.key(tenantId, environment)) ?? null;
     const matches = [...this.#byKey.values()].filter((i) => i.tenantId === tenantId);

@@ -6,6 +6,7 @@
 // receiptExtras sınırları/namespace sahipliği için aynalar: frontend src/lib/receiptExtras.ts ↔
 // tools/dev-mcp/lib/catalog.mjs.
 import type { OrderLine, PaymentLine, SaleType } from './packet.js';
+import type { ReopenedFrom } from './event.js';
 import type { LineMetadataItem } from './common.js';
 import type { Environment } from '../config.js';
 
@@ -36,6 +37,11 @@ export interface GatePaymentLine {
   amount: number;
   /** Yöntem nakit mi — okuma uçlarında DAİMA gelir; gate gövdesinde DOĞRULANMADI → opsiyonel. */
   cash?: boolean;
+  /**
+   * `cash` beyan mı, varsayım mı ({@link PaymentLine.cashDeclared} ile aynı anlam). Okuma uçlarına
+   * eklendi; **gate gövdesinde varlığı doğrulanmadı** → `cash` ile aynı muamele, opsiyonel.
+   */
+  cashDeclared?: boolean;
   /** true → indirim satırı (tahsilat DEĞİL); satır listede kalır → `sum(amount) === paid`. */
   isDiscount?: boolean;
   [extra: string]: unknown;
@@ -52,10 +58,17 @@ export interface TableCloseData {
   /** Tüketim biçimi — masa hesabında daima `"dine_in"` (türetilir). */
   type?: SaleType;
   tableName: string;
+  /**
+   * İşletme-günü **belge numarası**. ⚠️ **Satış ömrü boyunca SABİT DEĞİL:** her kesilen belgede
+   * sayaçtan alınır → geri açılan satış yeniden kapanınca **yeni numara** gelir. Satışı
+   * anahtarlamak için `uuid` kullanın; `docNo` bir **oturum/belge** ayracıdır (mali tekleme
+   * anahtarında `docNo` + iş günü bu yüzden birlikte kullanılır).
+   */
   docNo?: number;
   /** Bölüm/dizayn adı (kaynakta `desing` yazımıyla gelir). */
   desing?: string;
   location?: string;
+  /** Kişi sayısı — her zaman sayı (0–999). `0` = kişi sayısı girilmemiş. */
   personCount: number;
   orders: OrderLine[];
   payments: GatePaymentLine[];
@@ -69,6 +82,17 @@ export interface TableCloseData {
   total: number;
   paid: number;
   totalDiscount?: number;
+  /**
+   * Bu kapanış, **geri açılmış** bir satışın yeniden kapanışıysa önceki kapanış kaydına bağ
+   * ({@link ReopenedFrom} — `*.reopened` olayındakiyle **aynı şekil**).
+   *
+   * ⚠️ **Sözleşmede GARANTİ EDİLMEZ** — alan gate gövdesinde gelebilir de gelmeyebilir de; tip
+   * yalnız "gelirse şekli budur" der. Almanya'da yerine geçen fişin iptal edilen belgeye **atıf**
+   * basması gerektiği için savunmacı okuyun: **varsa** atfı bas (`reopenedFrom.docNo` → "… nolu
+   * belge yerine"), **yoksa** hiçbir şey değiştirme — yokluğu "geri açılma yok" saymayın.
+   * Kesin bilgi `*.reopened` olayındadır; oradaki zincir otoriterdir.
+   */
+  reopenedFrom?: ReopenedFrom | null;
   [extra: string]: unknown;
 }
 
@@ -94,8 +118,45 @@ export interface GateRequest<TData = unknown> {
   formData?: Record<string, string | number | boolean>;
   /** İşlemi yapan kullanıcı (imzalı gövdede → güvenilir). */
   actor: { userId?: string; role?: string };
+  /**
+   * ⚠️ **OPSİYONEL — FALLBACK ZORUNLU.** Çağıranın **arayüz dili** (işletme ayarı değil: metni
+   * OKUYACAK kişinin gördüğü dil). BCP-47 birincil alt-etiketi, küçük harf — `"de"`, `"tr"`, `"en"`.
+   * Bölge alt-etiketi **üretilmez** (`de-DE` gelmez).
+   *
+   * **Ne için:** `decision:"deny"` döndüğünde `message` alanın **kasiyerin ekranında** gösterilir;
+   * o metni bu dile göre yerelleştir. Metni sen üretirsin çünkü hata uzayı sana aittir — platform
+   * üçüncü-parti kod sözlüklerini çeviremez (Stripe/Shopify/Slack deseni).
+   *
+   * **Yoksa alan HİÇ GELMEZ** (`null` da değil): değer istemciden geldiği için platformun bildiği
+   * dillere whitelist ediliyor, tanınmazsa konmuyor. "Her zaman gelir" varsayma — kendi varsayılan
+   * diline düş.
+   *
+   * `data` içinde DEĞİL, üst seviyededir: `data` yalnız `includeData:true` kurulumlarda gelir,
+   * `locale` ise çağıranla ilgili bir bilgidir — `actor`'ün kardeşi.
+   */
+  locale?: string;
   /** Cevap bütçen (manifest'ten; table.close varsayılanı 10 sn, paket gate'leri 5 sn). */
   timeoutMs?: number;
+  /**
+   * **Satışın kaçıncı durum değişikliği** — **yalnız `table.close` ve
+   * `packet.close`** gate'lerinde gelir. Webhook zarfındaki `sequence` ile **aynı sözleşme**:
+   * {@link GateRequest.sequenceScope} içinde **monoton**, atlanan numara **olabilir**, geri sarmaz.
+   *
+   * ⚠️ **Hook'un numarası zarftakinden KÜÇÜK olabilir:** kapanış hook'u kapanıştan **önce** çalışır ve
+   * kapanışın kendisi bir mutasyondur — sayacı ilerletir. İkisi **aynı scope** içindedir; ikisi de
+   * "hangi nesil" sorusunu yanıtlar.
+   *
+   * ⚠️ **OPSİYONEL — çözülemezse alan HİÇ KONMAZ** (`null` da gelmez): sayacı olmayan eski kayıt ya da
+   * bozuk değerde uydurma numara yayınlamaktansa "bilinmiyor" denir. Alan yoksa o çağrı için sıra
+   * karşılaştırmasını **atla**.
+   */
+  sequence?: number;
+  /**
+   * Satış hattının **opak** kimliği (`sq_` önekli) — `table.close` / `packet.close` gate'lerinde.
+   * Karşılaştırma **daima aynı scope içinde** yapılır; farklı scope'lar arasında sıra ilişkisi
+   * **tanımsızdır** (hat yeniden başladığında yeni scope üretilir ve sayaç 1'den başlar).
+   */
+  sequenceScope?: string;
   occurredAt?: number;
   /** Bu çağrının id'si — loglama/dedup. */
   hookId?: string;

@@ -15,6 +15,7 @@ import { onPacketReopened } from './packets/packetReopened.mjs';
 import { onPacketDeleted } from './packets/packetDeleted.mjs';
 import { onPacketClosedDeleted } from './packets/packetClosedDeleted.mjs';
 import { onPacketStatusChanged } from './packets/packetStatusChanged.mjs';
+import { onPacketCloseAborted } from './packets/packetCloseAborted.mjs';
 import { onProductCreated } from './products/productCreated.mjs';
 import { onProductUpdated } from './products/productUpdated.mjs';
 import { onProductDeleted } from './products/productDeleted.mjs';
@@ -37,6 +38,7 @@ import { onIngredientDeleted } from './ingredients/ingredientDeleted.mjs';
 import { onPurchaseGranted } from './purchases/purchaseGranted.mjs';
 import { onMessagingMessageStatus } from './messaging/messagingMessageStatus.mjs';
 import { onInvoiceStatus } from './invoices/invoiceStatus.mjs';
+import { onSaleUnlocked } from './sales/saleUnlocked.mjs';
 // Lifecycle webhook'ları — abonelik/scope GEREKMEZ; bağlı her kuruluma aynı webhookUrl+HMAC ile gelir.
 import { onAppInstalled } from './lifecycle/appInstalled.mjs';
 import { onAppUninstalled } from './lifecycle/appUninstalled.mjs';
@@ -44,10 +46,11 @@ import { onSubscriptionActivated } from './lifecycle/subscriptionActivated.mjs';
 import { onSubscriptionPastDue } from './lifecycle/subscriptionPastDue.mjs';
 import { onSubscriptionCanceled } from './lifecycle/subscriptionCanceled.mjs';
 import { onCustomerRedact } from './lifecycle/customerRedact.mjs';
-import { onDeliveryDegraded } from './lifecycle/deliveryDegraded.mjs';
-import { onDeliveryRestored } from './lifecycle/deliveryRestored.mjs';
-import { onDeliveryDisabled } from './lifecycle/deliveryDisabled.mjs';
-import { onDeliveryThrottled } from './lifecycle/deliveryThrottled.mjs';
+import { onDeliveryDegraded } from './lifecycle/delivery/deliveryDegraded.mjs';
+import { onDeliveryRestored } from './lifecycle/delivery/deliveryRestored.mjs';
+import { onDeliveryDisabled } from './lifecycle/delivery/deliveryDisabled.mjs';
+import { onDeliveryThrottled } from './lifecycle/delivery/deliveryThrottled.mjs';
+import { onDeliveryExhausted } from './lifecycle/delivery/deliveryExhausted.mjs';
 
 // event tipi → handler. Anahtarlar katalog EVENT_TYPES ile birebir (manifest events[]'e abone olduklarınla hizala).
 const handlers = {
@@ -59,7 +62,7 @@ const handlers = {
   'table.deleted': onTableDeleted,
   // ⚠️ *.deleted (açık hesabın DEVRİ) ≠ *.closed_deleted (kapanmış satışın SİLİNMESİ → storno).
   'table.closed_deleted': onTableClosedDeleted,
-  // ⏳ sandbox'ta yayında, prod'a çıkmadı: gate onayından SONRA kapanış düştü → fişi storno et
+  // gate onayından SONRA kapanış düştü → fişi storno et
   'table.close_aborted': onTableCloseAborted,
   'packet.created': onPacketCreated,
   'packet.updated': onPacketUpdated,
@@ -68,6 +71,7 @@ const handlers = {
   'packet.deleted': onPacketDeleted,
   'packet.closed_deleted': onPacketClosedDeleted,
   'packet.status_changed': onPacketStatusChanged,
+  'packet.close_aborted': onPacketCloseAborted,
   'product.created': onProductCreated,
   'product.updated': onProductUpdated,
   'product.deleted': onProductDeleted,
@@ -90,6 +94,7 @@ const handlers = {
   'purchase.granted': onPurchaseGranted,
   'messaging.message.status': onMessagingMessageStatus, // DLR — yalnız istek sahibine hedefli
   'invoice.status': onInvoiceStatus, // fatura durumu — yalnız istek sahibine hedefli
+  'sale.unlocked': onSaleUnlocked, // satış kilidi açıldı — yalnız kilidin sahibine hedefli
   // Lifecycle (subscribable DEĞİL — manifest events[] gerekmez; bağlı her kuruluma gelir).
   'app.installed': onAppInstalled,
   'app.uninstalled': onAppUninstalled,
@@ -101,6 +106,7 @@ const handlers = {
   'delivery.restored': onDeliveryRestored,
   'delivery.disabled': onDeliveryDisabled,
   'delivery.throttled': onDeliveryThrottled,
+  'delivery.exhausted': onDeliveryExhausted,
 };
 
 /** Bu örneğin handler'ı olan event tipleri — manifest'te abone olacağın events[] ile hizala. */

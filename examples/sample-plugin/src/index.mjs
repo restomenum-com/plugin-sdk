@@ -12,6 +12,7 @@ import { makeActionRoute } from './routes/actionRoute.mjs';
 import { makeCapabilityRoute } from './routes/capabilityRoute.mjs';
 import { makeSessionRoute } from './routes/sessionRoute.mjs';
 import { makeUiRoute } from './routes/uiRoute.mjs';
+import { makeTestSendRoute } from './routes/testSendRoute.mjs';
 
 assertConfig();
 
@@ -36,6 +37,8 @@ const routes = {
   capability: makeCapabilityRoute({ installStore, sentMessageStore }),
   session: makeSessionRoute({ installStore, pluginId: config.clientId }),
   ui: makeUiRoute(),
+  // Tüketici tetiği (messaging.send) — TEST_SEND_TOKEN yoksa KAPALI (404).
+  testSend: makeTestSendRoute({ installStore, restomenumBase: config.restomenumBase, testSendToken: config.testSendToken }),
 };
 
 createServer({ config, routes }).listen(config.port, () => {

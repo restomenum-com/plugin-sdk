@@ -1,6 +1,6 @@
 {
   "name": "restomenum-sample-plugin",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "Restomenum eklenti platformu — resmi @restomenum/plugin-sdk ile örnek/starter eklenti (Connect + webhook imza + senkron aksiyon)",
   "type": "module",
@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@restomenum/plugin-sdk": "^3.1.0"
+    "@restomenum/plugin-sdk": "^4.3.0"
   },
   "scripts": {
     "start": "node --env-file=.env src/index.mjs",
@@ -17,6 +17,8 @@
     "test:sequence": "node test/sequenceLedger.mjs",
     "test:api": "node test/smokeApi.mjs",
     "test:orders": "node test/smokeOrders.mjs",
+    "test:lines": "node --test test/lineFlow.mjs test/lineGuards.mjs",
+    "test:payloads": "node --test test/payloadGuards.mjs",
     "test:capability": "node test/capabilityRoute.mjs"
   }
 }

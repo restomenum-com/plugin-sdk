@@ -1,4 +1,4 @@
-// ingredient.created — Malzeme oluşturuldu (canlı). Envanter/stok kartı yeni açıldı.
+// ingredient.created — Malzeme oluşturuldu. Envanter/stok kartı yeni açıldı.
 // envelope.data (gerçek): { id, title, unit, stock, alert, tax }
 //   unit = birim (kg/lt/adet…), stock = TOPLAM stok, alert = düşük-stok eşiği, tax = KDV oranı.
 // Sızıntı önlemi: ort (maliyet=ticari sır), stocks (depo kırılımı), storages (iç depo) DÖNMEZ.

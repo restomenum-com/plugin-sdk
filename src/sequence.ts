@@ -11,6 +11,20 @@
 // birden fazla artması olay kaybettiğin anlamına GELMEZ. Tek kural: aynı scope içinde daha küçük
 // numara = bayat.
 //
+// ÜÇ YOLDA BULUNUR: (1) webhook zarfı kökü, (2) `table.close` / `packet.close` gate gövdesinin kökü
+// (models/hook.ts), (3) `capability:fiscal.de` payload kökü (models/fiscal.ts). Üçü de AYNI
+// sözleşmedir; bu modülün karar mantığı üçüne de uygulanır.
+//
+// İKİ GARANTİ:
+//   1. `sequenceScope` YENİDEN KULLANILMAZ — scope yalnız KALICI bir yazımda üretilir ve değeri
+//      rastgeledir; aynı değerin ikinci kez doğması pratikte imkânsızdır.
+//   2. `sequence` scope İÇİNDE MONOTONDUR — sayaç yalnız ileri gider, asla geriye sarmaz. Atlanan
+//      numara OLABİLİR; tekrar eden ya da azalan numara OLMAZ.
+// ⚠️ KARŞILAŞTIRMA DAİMA AYNI SCOPE İÇİNDE yapılır — farklı scope'lar arasında sıra ilişkisi
+// TANIMSIZDIR. Hat yeniden başlarsa (sayacı olmayan eski bir satışın ilk mutasyonu, ya da
+// birleştirmede hedefin kendi hattı) YENİ scope üretilir ve sayaç 1'den başlar; bu, garantileri
+// bozmaz ama scope'u yok sayan bir karşılaştırma YANLIŞ sonuç verir.
+//
 // Bu modül SAF karar mantığını verir; defteri (kalıcı depo) eklenti tutar. Defter anahtarı
 // **(tenantId, sequenceScope)** olmalıdır — tek slotlu "yalnız son gördüğüm scope" tasarımı YANLIŞTIR
 // ve geç gelen eski-satış olayının yeni satışın üstüne yazmasına yol açar.
@@ -48,7 +62,10 @@ export function isReopenSaleEvent(value: unknown): value is ReopenSaleEvent {
 /** Karar için zarftan gereken en küçük şekil — {@link import('./models/envelope.js').WebhookEnvelope} buna uyar. */
 export interface SequencedEnvelope {
   type: string;
-  /** Satışın kaçıncı durum değişikliği (1'den başlar). Yoksa sıra bilinmiyordur. */
+  /**
+   * Satışın kaçıncı durum değişikliği (1'den başlar). **Opsiyoneldir:** sayaç çözülemezse alan
+   * **hiç konmaz** (`null` da gelmez) → sıra bilinmiyordur, o olay için karşılaştırmayı atla.
+   */
   sequence?: number;
   /** `sq_` önekli opak satış hattı kimliği. Yoksa karşılaştırma yapılamaz. */
   sequenceScope?: string;

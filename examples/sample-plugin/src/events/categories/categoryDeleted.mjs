@@ -1,5 +1,5 @@
 // src/events/categories/categoryDeleted.mjs
-// category.deleted — Kategori silindi (canlı). Menü ağacından bir ürün kategorisi kaldırıldı.
+// category.deleted — Kategori silindi. Menü ağacından bir ürün kategorisi kaldırıldı.
 // envelope.data (gerçek): { id, title, image(CDN URL|null), rank, active, languages } — silinen kaydın son snapshot'ı.
 // NOT: event payload'ı `color` DÖNDÜRMEZ; `languages` gelir.
 // Önerilen scope: products:read.

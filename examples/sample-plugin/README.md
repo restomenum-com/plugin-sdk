@@ -42,7 +42,7 @@ src/
 │   │                       #   fiscal.de: fiscalResponse ile mali blok (jenerik capabilityResponse onu düşürür)
 │   ├── sessionRoute.mjs  # GET /api/me — SDK verifySessionToken (iframe session token)
 │   └── uiRoute.mjs       # GET /ui — Custom UI iframe sayfası (App Bridge → /api/me)
-├── events/               # HER EVENT için bir handler dosyası (kullanım örneği) — 44 event
+├── events/               # HER EVENT için bir handler dosyası (kullanım örneği) — 47 event
 │   ├── index.mjs         # dispatcher: event tipi → handler (webhookRoute kullanır)
 │   ├── lifecycle/        # app.installed/uninstalled · subscription.* · delivery.* · customer.redact (abonelik gerekmez)
 │   ├── packets/          # packetCreated.mjs · packetClosed.mjs
@@ -54,8 +54,11 @@ src/
 │   ├── index.mjs         # dispatcher: hook event → handler (actionRoute type:"hook" ise buraya verir)
 │   ├── tableClose.mjs    # table.close → allow + receiptExtras (TSE mali blok; tse.* sahiplenilmiş)
 │   └── packetClose.mjs   # packet.close → tenant-genel gate + receiptExtras (loyalty.* serbest namespace)
-├── api/                  # HER Callback API ucu için bir örnek fonksiyon — 37 uç
+├── api/                  # HER Callback API ucu için bir örnek fonksiyon
 │   ├── index.mjs         # barrel: api.packets.getPacket(client, id) … (SDK client yapısını aynalar)
+│   ├── lines/            # saleLines: addLines · setLineQuantity (iki adımlı azaltma) · removeLines — paket = masa
+│   │                     #   lineOperation (işlem durumu: hesap kimliği + onaylı sürüm + kalan adımlar) · lineErrors
+│   │                     #   (hata çevirisi) · lineTransport (istek + sınırlı tekrar) · pendingReplay (eski biçim tekrar)
 │   ├── purchases/        # createPurchase · getPurchase · listPurchases (IAP)
 │   ├── messaging/        # sendMessage (tüketici) · reportStatus (sağlayıcı DLR raporu)
 │   ├── notify/           # notifyStaff (tüketici — capabilities.invoke('notify.staff'); fire-and-forget)
@@ -65,6 +68,7 @@ src/
 │   ├── packets/ · tables/ · products/ · categories/ · customers/ · users/ · paymentMethods/ · ingredients/
 ├── lib/                  # uygulama I/O yardımcıları (SDK kapsamı dışı)
 │   ├── http.mjs          # readRawBody / sendJson / sendHtml
+│   ├── readPayload.mjs   # olay gövdesini SDK eşleyicisiyle çözer; bozuk gövde kayda yazılır, işlenmez
 │   ├── state.mjs         # OAuth Connect CSRF state (stub — üretimde gerçek depo)
 │   └── lineChanges.mjs   # data.lineChanges referans işleyicisi (table+packet ORTAK; 5 kural)
 └── store/                # repository (demo: bellek; gerçek: DB)
@@ -115,6 +119,31 @@ export async function onPacketCreated(envelope, ctx) {
 import { api } from './src/api/index.mjs';
 const client = new RestomenumClient({ apiKey, baseUrl });
 const packet = await api.packets.getPacket(client, packetId);
+
+// Satır işlemleri — paket ve masa aynı fonksiyon ('packet' | 'table'):
+await api.lines.addLines(client, 'table', tableId, [{ product: productId, quantity: 3 }]);
+await api.lines.setLineQuantity(client, 'table', tableId, lineId, 3, 0.5); // 3 → 1 → 0.5 (iki çağrı); 3 = hesaptaki adet
+await api.lines.removeLines(client, 'table', tableId, [lineId]);
+// Her çağrı: güncel revision'ı okur (expectedRevision + expectedUuid), yeni idempotencyKey üretir, sonucu belirsiz
+// hatada (ağ, zaman aşımı, 5xx) AYNI anahtarla tekrar dener. 409 revision_conflict'te YALNIZ henüz hiçbir adım
+// onaylanmamışsa bir kez yeniden okuyup YENİ anahtarla dener (setLineQuantity'de satır adedi hâlâ beklenen değerse). Hatalar LineOperationError.reason ile döner: closed (404 — hesap açılmaz) · forbidden (403) ·
+// conflict · keyReused · notEditable (satırı çıkarıp yeniden ekle) · invalid (adet/içerik kuralı) · rateLimited · quota (kota doldu — beklemek çözmez) ·
+// unreachable (sonuç belirsiz — api.lines.retryPending(client, kind, err) yanıtı belirsiz isteği AYNI gövde + AYNI
+// anahtarla yineler, sonra KALAN adımları da yürütür: 3 → 0.5'te ilk yanıt kaybolsa da 0.5'e ulaşılır) · rejected.
+// Çok adımlı işlemin korumaları (hepsi reason 'conflict' ile DURUR — ekranı yenile, adedi kontrol et; onaylanmış
+// ilk adım otomatik geri ALINMAZ, çünkü geri alma başkasının değişikliğini de bozabilir):
+//   • Hesap kimliği: her adım ilk okunan kimliği (expectedUuid) gönderir; masa arada kapanıp yeniden açılırsa
+//     kalan adım yeni hesaba gönderilmez.
+//   • Başkasının değişikliği ezilmez: her adımdan önce satırın beklenen adette olduğu denetlenir (ilk adımda verdiğin
+//     `current`, sonra bir önceki adımın adedi). İlk adım onaylandıktan sonra hesabın sürümü değiştiyse (başka bir
+//     satır değişse bile) ya da sonraki adım 409 revision_conflict alırsa kalan adım gönderilmez.
+// İlerleme yalnız BELLEKTEDİR — süreç kapanırsa kaybolur. Örnek işlem durumunu dışa aktarmaz ve geri yüklemez;
+// süreçler arası kurtarma bu örnekte YOK (gerekirse kendin ekle: hesap kimliği, onaylı sürüm, sıradaki adım, bekleyen gövde).
+// Aynı hata için eşzamanlı ikinci retryPending TypeError alır (çift yazım yok).
+// Eski biçim hata (kendin `new LineOperationError('unreachable', …, cause, { method, body })` kurduysan, `operation`
+// alanı yok): retryPending yalnız o TEK isteği aynı gövde + aynı anahtarla yineler — metot addLines /
+// setLineQuantity / removeLines, gövdede 1–128 karakterlik idempotencyKey olmalı (değilse TypeError, istek gitmez).
+// O biçimde hedef ve kalan adım bilgisi bulunmadığından ardından başka adım yürütülmez.
 ```
 
 ### Eklentiler-arası yetenekler (capability) — tüketici + sağlayıcı
@@ -134,15 +163,19 @@ const packet = await api.packets.getPacket(client, packetId);
   tenant sağlayıcı değiştirdiğinde `invalid_template` ile kırılırsın. `template.language` (BCP-47) ver:
   şablonlar kanal tarafında **dil bazında** onaylanır. Sağlayıcı, karşıladığı id'leri manifest'te beyan eder
   (`provides[{ capability:"messaging.send", templates:[…] }]`) ve gelen isteği `messageTemplateFields(id)` ile
-  doğrular (`capabilityRoute.mjs` → `checkTemplate`). ⏳ Relay doğrulaması runtime'a geçene kadar "yakında".
+  doğrular (`capabilityRoute.mjs` → `checkTemplate`). Relay kuralı: sağlayıcı şablon beyan ettiyse, beyanında olmayan sözlük id'si 400 `plugin.messaging.templateUnsupported` alır; sağlayıcı çağrılmaz.
+  Beyan yoksa ya da id sözlük dışıysa istek geçer. Relay `params` alanlarını şablona göre denetlemez.
 
 ## Test — tüm event'ler + API'ler
 İki araç sample'a dahil:
 
-**`npm run test:events`** — kurulum/mağaza **GEREKMEZ**. 44 event'in gerçek payload'ını (`test/fixtures/events.mjs`)
+**`npm run test:events`** — kurulum/mağaza **GEREKMEZ**. 50 fixture'ın gerçek payload'ını (`test/fixtures/events.mjs`)
 yerelde imzalayıp **tam `/webhook` akışından** geçirir (imza doğrula → dispatcher → her handler). Her handler'ın
-gerçek veriyle ne yaptığını log'da görürsün — `44/44 geçti`. Her event'in zarfını `test/responses/event.<type>.json`'a
+gerçek veriyle ne yaptığını log'da görürsün — `50/50 geçti`. Her event'in zarfını `test/responses/event.<type>.json`'a
 da yakalar (var olanı ezmez).
+
+**`npm run test:payloads`** — kurulum/mağaza **GEREKMEZ**. SDK eşleyicisine bağlı handler'ları (`sale.unlocked`,
+`delivery.exhausted`) geçerli, boş ve bozuk gövdeyle sürer: bozuk gövde kayda yazılır, işlenmez (`5/5`).
 
 **`npm run test:sequence`** — kurulum/mağaza **GEREKMEZ**. Satış sırası elemesini gerçek `/webhook` akışında
 sürer: bayat (küçük numaralı) teslim yok sayılır, eşit numara son gelene bırakılır, terminal olaydan sonra
@@ -151,7 +184,26 @@ anahtarlandığı için ikinci bir satış hattı ilkini bozmaz (`11/11 geçti`)
 
 **`npm run test:capability`** — kurulum/mağaza **GEREKMEZ**. Sağlayıcı `/capability` ucunu yerelde sürer:
 imzalı `type:"capability"` isteğini üç yetenek için de doğrular, doğru senkron durumu (`accepted`/`sent`/`issued`)
-ve **requestId DEDUPE**'unu (aynı requestId → aynı `providerMessageId`, çift işlem yok) + geçersiz imza→401 doğrular (`6/6 geçti`).
+ve **requestId DEDUPE**'unu (aynı requestId → aynı `providerMessageId`, çift işlem yok) + geçersiz imza→401 doğrular (`24/24 geçti`).
+
+**`npm run test:lines`** — kurulum/mağaza **GEREKMEZ**. Satır işlemleri örneğini (`src/api/lines/saleLines.mjs`)
+ortak sahte sunucuya (`test/fakeSaleServer.mjs`) karşı sürer. `test/lineFlow.mjs`: iki adımlı azaltma, ağ hatasında
+aynı anahtarla tekrar, sürüm çakışmasında yeni anahtarla tek tekrar, kapalı hesapta durma, hata kodlarının kullanıcı
+mesajına çevrilmesi. `test/lineGuards.mjs`: iki adım arasında hesap değişince ya da başkası satırı/hesabı değiştirince
+durma, yanıt veya okuma kaybından sonra tekrarın kalan adımları da tamamlaması, eşzamanlı tekrarda çift yazım
+olmaması, eski biçim hata ile tek istek tekrarı (`37/37`).
+
+**Tüketici uçtan uca (`messaging.send`)** — gerçek kurulum + bağlı sağlayıcı GEREKİR. `.env`'e
+`TEST_SEND_TOKEN` (≥32 karakter) yaz; tanımlı değilse `POST /test/messaging-send` kapalıdır (404). Test mağazasında
+`/connect` ile kurduktan sonra:
+```bash
+curl -s -X POST "$PUBLIC_URL/test/messaging-send" -H "X-Test-Token: $TEST_SEND_TOKEN" -H 'content-type: application/json' \
+  -d '{"customerId":"<müşteri id>","templateId":"order.ready","params":{"customerName":"Ada"},"idempotencyKey":"deneme-1"}'
+# → { requestId, status, providerMessageId, idempotentReplay } — aynı idempotencyKey ile tekrar: idempotentReplay:true
+```
+Uç `client.capabilities.invoke('messaging.send', …)` çağırır (manifestte `consumes:[{capability:"messaging.send"}]`
+gerekir); yanıta/kayda apiKey, telefon ya da metin yazılmaz. Gerçek eklentide çağrı bir iş olayından yapılır
+(`api/messaging/sendMessage.mjs`).
 
 **`npm run test:api`** — kurulumun **apiKey**'iyle Callback API uçlarını çağırır, **gerçek yanıtları GÖSTERİR +
 `test/responses/<uç>.json`'a KAYDEDER** (yanıt geldikçe SDK'da modellemek için). Read uçları güvenli (veri

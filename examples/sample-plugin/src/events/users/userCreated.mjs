@@ -1,4 +1,4 @@
-// user.created — Personel (staff) oluşturuldu (canlı). Yeni kullanıcı kaydı açıldı.
+// user.created — Personel (staff) oluşturuldu. Yeni kullanıcı kaydı açıldı.
 // envelope.data (gerçek): { id, name?(PII) } — id her zaman; name yalnız users:read + tenant consent ile dolu.
 //   consent yoksa name kırpılır → { id }; users:read scope hiç yoksa data boş → {}.
 // id = hook/action actor.userId ve users/get id'si ile aynı (etkileşimi yapan kullanıcıyı eşle).

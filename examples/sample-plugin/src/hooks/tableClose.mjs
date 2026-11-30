@@ -13,8 +13,18 @@
 //        AYIKLA. Görünürlük her kanalda aynı: orders:read YETERLİ, müşteri-PII rızası GEREKMEZ ve alan
 //        gate gövdesinden SİLİNMEZ (note/paymentNote/reason ise rıza kapısında kalır).
 //        payments[].lineId ≠ methodId; eski/panel satırlarında null.
+//   reopenedFrom?: GERİ AÇILMIŞ satışın yeniden kapanışıysa önceki kapanışa bağ ({ saleId, docNo,
+//     closedAt } — *.reopened olayındakiyle AYNI şekil). ⚠️ GARANTİ EDİLMEZ: savunmacı oku — VARSA
+//     yerine geçen fişe atıf bas ("<docNo> nolu belge yerine"), YOKSA hiçbir şey değiştirme
+//     (yokluğu "geri açılma yok" SAYMA; kesin zincir *.reopened olayındadır).
 //   formData?(ui.kind form/iframe ise), actor, timeoutMs(manifest'ten; table.close varsayılanı 10000),
+//   sequence?/sequenceScope? (YALNIZ *.close gate'lerinde; zarftakiyle AYNI sözleşme),
 //   occurredAt, hookId }
+//
+// SIRA BİLGİSİ GATE'TE DE VAR: aynı satış hattının hangi neslinde olduğunu burada da bilirsin.
+//   ⚠️ Hook kapanıştan ÖNCE çalışır ve kapanışın kendisi bir mutasyondur → aynı kapanışın ZARFINDAKİ
+//   numara buradakinden BÜYÜK olabilir (ikisi AYNI scope'ta). Alanlar OPSİYONELDİR: sayaç çözülemezse
+//   HİÇ KONMAZ (null da gelmez) → karşılaştırmayı o çağrı için ATLA.
 // Yanıt: { decision:"allow"|"deny", message? } — deny ⇒ kapatma DURUR, message personele gösterilir.
 //
 // receiptExtras: allow ile birlikte dönen öğeler kapanış yazılmadan ÖNCE adisyona işlenir
@@ -26,6 +36,12 @@ import { gateResponse, receiptExtra, RECEIPT_EXTRA_LIMITS, vatBreakdown } from '
 export async function onTableClose(hook, ctx = {}) {
   const tableId = hook.target?.id;
   ctx.log?.(`gate table.close: masa=${tableId} actor=${hook.actor?.userId} bütçe=${hook.timeoutMs ?? 5000}ms`);
+
+  // Sıra bilgisi (opsiyonel) — hangi nesli imzaladığını defterine yaz; sonra gelen zarfla
+  // eşleştirirken AYNI scope içinde karşılaştır (numara eşit değil, BÜYÜK olabilir).
+  if (hook.sequenceScope && typeof hook.sequence === 'number') {
+    ctx.log?.(`  hat=${hook.sequenceScope} nesil=${hook.sequence} (kapanış zarfı DAHA BÜYÜK numara taşıyabilir)`);
+  }
 
   // Kararı timeoutMs İÇİNDE ver (aşarsan yanıtın değerlendirilmez, failMode uygulanır).
   // Dolu hesap lazımsa manifest'te includeData:true aç → hook.data. Ödeme kırılımı okuma ucunda DA var

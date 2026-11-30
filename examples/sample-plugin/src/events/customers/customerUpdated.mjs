@@ -1,4 +1,4 @@
-// customer.updated — Müşteri güncellendi (canlı). Tam güncel snapshot gelir (diff değil; eski değer taşımaz).
+// customer.updated — Müşteri güncellendi. Tam güncel snapshot gelir (diff değil; eski değer taşımaz).
 // envelope.data (gerçek): { customerId, customer } — customer = allowlist şekli
 //   { id, name?(PII), phone?(PII), address?(PII), total } (güncel snapshot; total ONDALIK TL). region OPSİYONEL (set'liyse gelir).
 // PII (name/phone/address) yalnız customers:read + tenant consent ile dolu; aksi halde yalnız { id }.

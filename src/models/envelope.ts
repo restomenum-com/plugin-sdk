@@ -22,8 +22,10 @@ export interface WebhookEnvelope<T = unknown> {
    */
   actor?: Actor;
   /**
-   * İşlemin NEREDEN geldiği — `{ deviceId }` (bkz. {@link Origin}). `deviceId` ✅ **doğrulanmış**
-   * token kimliğidir; mali/kasa atamasında `actor.userId` yerine bunu tercih et.
+   * @deprecated **Sözleşmeden çıkarıldı — platform göndermiyor** (19 Ağustos 2026); alan pratikte
+   * daima `undefined`'dır. Mali/kasa atfını buna DAYANDIRMA: kim → `actor.userId`, hangi kasa →
+   * kendi beyanın (`fiscal.de` → `registerId`). Ayrıntı: {@link Origin}. Eşleyici ve passthrough
+   * yerinde bırakıldı — alan bir şekilde gelirse yine de düşmez, yalnız garanti edilmez.
    */
   origin?: Origin;
   /**
@@ -45,7 +47,13 @@ export interface WebhookEnvelope<T = unknown> {
    *
    * ⚠️ **Opsiyonel:** alan yoksa sıra **bilinmiyordur** — `sequence: 0` **VARSAYMA**, bugünkü
    * davranışını sürdür. Numara **atlayabilir** (sayacı ilerleten ama olay yayınlamayan noktalar var);
-   * atlama olay kaybı DEĞİLDİR. Karar mantığı: `sequenceVerdict` / `advanceSequenceCursor`.
+   * tek başına boşluk olay kaybının **KANITI değildir**. Karar mantığı: `sequenceVerdict` /
+   * `advanceSequenceCursor`.
+   *
+   * ⚠️ **Ama boşluk kaybı DIŞLAMAZ da.** Bir olayın sana ulaşmaması platform tarafında **sessiz**
+   * olabilir (hata da uyarı da üretmeden). Mali tüketiciysen beklenmedik büyüklükteki boşluğu hata
+   * sayma ama **uzlaştırma sinyali** say: o satışı okuma ucundan çekip kendi kaydınla karşılaştır.
+   * Sahada ölçülmüş vaka: 19/19 teslim, ertesi gün 0/5 — fark eden tek şey defter tutarsızlığıydı.
    *
    * Yalnız **webhook teslimlerinde** bulunur — okuma uçlarının yanıtında yer almaz.
    */
@@ -127,7 +135,11 @@ function parseActor(value: unknown): Actor | undefined {
   return out;
 }
 
-/** Zarftaki `origin` alanının açık eşleyicisi — şu an tek alanı `deviceId`. */
+/**
+ * Zarftaki `origin` alanının açık eşleyicisi — tek alanı `deviceId`.
+ * ⚠️ Alan sözleşmeden çıktı ({@link Origin}); eşleyici **bilerek duruyor**: gövde imzalıdır ve
+ * gelirse tüketiciye ulaşmalı — "gelmiyor" demek "gelirse düşür" demek değildir.
+ */
 function parseOrigin(value: unknown): Origin | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const o = value as Record<string, unknown>;

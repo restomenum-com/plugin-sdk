@@ -20,12 +20,18 @@ const ok = verifyWebhookSignature(req.rawBody.toString('utf8'), req.headers['x-r
 if (!ok) return res.status(401).json({ error: 'invalid_signature' });
 ```
 
-> ⚠️ **Idempotency zorunlu — retry penceresi 31 sn'den ~11,4 saate çıktı** (⏳ şu an yalnız sandbox;
-> production kuyruğu hâlâ eski ayarda). Kuyruk **6 deneme · 1 sn backoff** (1+2+4+8+16 = 31 sn) yerine
-> **20 deneme · 10 sn → 3600 sn** ile çalışıyor (+ 24 saatlik sert tavan). Yani **aynı olay 20 kez**
-> teslim edilebilir ve iki teslim arasında **saatler** geçebilir → zarftaki `id` ile **dedup şart**.
-> 31 saniyelik pencere bu ihtiyacı pratikte gizliyordu; artık gizlemiyor.
+> ⚠️ **Idempotency zorunlu — retry penceresi 31 sn'den ~11,4 saate çıktı** (sandbox ve production).
+> Kuyruk eski **6 deneme · 1 sn backoff** (1+2+4+8+16 = 31 sn) yerine **20 deneme · 10 sn → 3600 sn**
+> ile çalışıyor (+ 24 saatlik sert tavan). Yani **aynı olay 20 kez** teslim edilebilir ve iki teslim
+> arasında **saatler** geçebilir → zarftaki `id` ile **dedup şart**.
 > (Karşılaştırma: Shopify 8 deneme / 4 saat, Square 11 / 24 saat, Stripe 3 gün.)
+>
+> **Doğru kodu dön:** platform 2xx dışı her yanıtı (401 dahil) ve zaman aşımını (10 sn) yeniden dener.
+> Kalıcı işleme hatasında (veri geçersiz, iş kuralı reddi) **2xx dön** ve hatayı kendi panelinde göster;
+> 2xx dışı yalnız geçici hata (servis kapalı, zaman aşımı) için. Tüm denemeler tükenirse teslim `dead`
+> olur ve `delivery.exhausted` gelir (kurulum başına saatte en çok bir) — `data`'yı
+> `parseDeliveryExhaustedPayload(envelope.data)` (SDK 4.1.0+) ile çöz, nedeni giderince portal teslim kayıtlarından
+> yeniden gönder. Detay: https://dev.restomenum.com/docs/delivery-health#response-codes
 
 ### Express middleware (hazır)
 ```ts
@@ -90,8 +96,8 @@ envelope['brandNewField'];      // ✓ unknown olarak taşınır — kullanmadan
 ### Hesap yaşam döngüsü (`*.updated` · `*.reopened` · `*.deleted`)
 
 Bir masa/paket hesabı **açıldıktan sonra** başına gelen her şey altı olayla bildirilir. Gövde
-**upsert**'tir (hesabın tam hâli, delta değil) ve zarf iki atıf alanı taşır — `actor` (kim yaptı) ve
-`origin` (nereden geldi), ikisi de `data`'nın **dışında**.
+**upsert**'tir (hesabın tam hâli, delta değil) ve zarf atıf alanını `data`'nın **dışında** taşır —
+`actor` (kim yaptı). (`origin`/`deviceId` sözleşmeden çıktı; bkz. aşağıdaki atıf maddesi.)
 
 ```ts
 import { accountKey, isOwnEcho, DELETE_REASON_TARGETS } from '@restomenum/plugin-sdk';
@@ -137,10 +143,12 @@ switch (envelope.type) {
   platform kaynağa göre eleme **yapmaz** (Stripe/Shopify/Slack/GitHub ile aynı). Handler'ının ilk
   satırında `isOwnEcho(envelope, MY_PLUGIN_ID)` ile ele; `id` dedup'u bunu **yapmaz** (echo farklı
   `id`'li yeni bir olaydır) ve atlarsan **sonsuz döngüye** girersin.
-- **Atıf:** `actor` = kim (`type`, `userId?`, `role?`, `pluginId?`), `origin` = nerede (`deviceId`).
-  ⚠️ `userId`/`role` **doğrulanmaz** (kasada PIN ile seçilir) → denetim izi olarak yaz, yetki
-  kararında kullanma. `pluginId` ve `origin.deviceId` **doğrulanmıştır**; mali/kasa atamasında
-  `deviceId` tercih edilir.
+- **Atıf:** `actor` = kim (`type`, `userId?`, `role?`, `pluginId?`). ⚠️ `userId`/`role`
+  **doğrulanmaz** (kasada PIN ile seçilir) → denetim izi olarak yaz, yetki kararında kullanma;
+  doğrulanmış tek alan `pluginId`'dir. **`origin` (`deviceId`) sözleşmeden çıktı — platform
+  göndermiyor** (`@deprecated`, sonraki majörde kaldırılacak): mali/kasa atfını buna dayandırma.
+  Kasa/terminal kimliği **senin beyanındır** (`fiscal.de` → `registerId`) ve personel/cihaz → kasa
+  eşlemesi **eklentinin kendi ayarlarındadır**.
 - Kapsam: altısında da `orders:read`; müşteri alanları ve serbest metin için ek olarak
   `customers:read` + rıza. Satır `metadata`'sı rıza olmadan da **kalır**.
 
@@ -150,20 +158,24 @@ Gövdedeki kimlik/tutar alanları: `uuid` (satış kimliği — ömür boyu sabi
 (iptal edilen tahsilatlar; `payments[]` ile **birebir aynı şekil**, `paid`'e **dahil değil**) ·
 `currency` · `amountExponent`.
 
-- **⚠️ Kırıcı — satır ondalık tutarları `*Decimal` sonekine geçti** (⏳ sandbox): `discount` →
+- **⚠️ Kırıcı — satır ondalık tutarları `*Decimal` sonekine geçti**: `discount` →
   `discountDecimal`, `extra` → `extraDecimal`, `lineTotal` → `lineTotalDecimal`. Aynı ad iki farklı
   para ölçeğinde yaşıyordu (`extra` ondalık, `amounts.extra` minor unit) ve kökteki
   `amountExponent: 2`'yi görüp satırdaki `discount`'ı 100'e bölen entegratör 12,60 ₺ yerine 0,126 ₺
   yazardı. **Eski adlar kaldırıldı**; `amounts` minor unit'in **tek otoritesi**. Kapsam: `orders[]`,
   `cancels[]`, `lineChanges[].before/after`, `customer.order_added` + okuma uçları. **Kapsam dışı:**
   kök `total`/`paid`/`totalDiscount` ve `payments[].amount` ondalık kalır (minor-unit ikizleri yok).
-- **⏳ Yeni olay `packet.status_changed`** — teslimat statüsü geçişi (`PacketStatusChangedPayload`):
+- **`table.close_aborted` · `packet.close_aborted`** — gate onayından **sonra** düşen kapanış
+  (`TableCloseAbortedPayload` / `PacketCloseAbortedPayload`): **iki kanal, tek sözleşme** (aynı
+  `abortReason` sözlüğü — `CLOSE_ABORT_REASONS`, aynı sıra kuralı). Gördüğün an **kestiğin fişi storno
+  et**; ⚠️ iptal kapanışın tersi **değildir**: hat sürer (`sequence` **artmaz**) → defterini kapatma.
+- **Yeni olay `packet.status_changed`** — teslimat statüsü geçişi (`PacketStatusChangedPayload`):
   gövde `packet.updated` ile aynı + `status` / `previousStatus` (bilinmiyorsa **`null`**, uydurulmaz).
   ⚠️ Bu olayda zarf **`actor` taşımaz** (Firestore trigger yayınlar) → `isOwnEcho` daima `false`.
   Statü değişmeyen yazımlarda olay **çıkmaz**.
 
 Tipler: `TableUpdatedPayload` · `TableReopenedPayload` · `TableDeletedPayload` (+ paket karşılıkları),
-`PacketStatusChangedPayload` · `PACKET_STATUSES`,
+`PacketStatusChangedPayload` · `PACKET_STATUSES` · `TableCloseAbortedPayload` · `PacketCloseAbortedPayload` · `CLOSE_ABORT_REASONS`,
 `Actor` · `Origin` · `ActorRole` · `ChangedReason` · `DeleteReason` · `MovedTo` · `ReopenedFrom` ·
 `CancelledLine`. Ek yardımcı: `isAccountLifecycleEvent`.
 
@@ -340,10 +352,90 @@ const opened = await client.tables.create({
   cart: [{ product: 'urun-abc123', quantity: 2 }],  // ops — boşsa siparişsiz açılır
   idempotencyKey: 'self-order-9f2c',       // retry'da yeni masa AÇMAZ (24sa)
 });                                        // → { tableId, docNo, total } (total kuver DAHİL, otoriter)
-// Masa zaten açıksa 409 → mevcut adisyona dokunulmaz; kalem eklemek için tables.updateOrders.
+// Masa zaten açıksa 409 → mevcut adisyona dokunulmaz; kalem eklemek için tables.addLines.
 // Scope: orders:write + orders:read (layout). Eklenti masayı KAPATAMAZ.
 ```
-Kaynak grupları: `packets`, `tables`, `products`, `categories`, `paymentMethods`, `ingredients`, `users`, `customers`.
+
+### Satır işlemleri — paket ve masa AYNI sözleşme
+`addLines` · `setLineQuantity` · `removeLines` (`client.packets.*` ve `client.tables.*`). Mevcut
+satırlara dokunulmaz; her işlem tek transaction'dır.
+```ts
+import { randomUUID } from 'node:crypto';
+
+const table = await client.tables.get('masa-12');        // revision + uuid buradan
+const added = await client.tables.addLines({
+  id: table.tableId,
+  idempotencyKey: randomUUID(),     // ZORUNLU — ağ hatasında AYNI anahtarla tekrar dene
+  expectedRevision: table.revision, // arada başka yazım olduysa 409 revision_conflict
+  expectedUuid: table.uuid ?? undefined,
+  items: [{ product: 'urun-abc123', quantity: 3 }],
+});                                 // → { id, uuid, revision, total, paid, lines[], replayed }
+
+// Tartısız üründe azaltma iki adımda: 3 → 0.5 tek çağrıda 400; 3 → 1 → 0.5 geçer.
+const lineId = added.lines[0].lineId!;
+const r1 = await client.tables.setLineQuantity({ id: table.tableId, idempotencyKey: randomUUID(), expectedRevision: added.revision, lineId, quantity: 1 });
+await client.tables.setLineQuantity({ id: table.tableId, idempotencyKey: randomUUID(), expectedRevision: r1.revision, lineId, quantity: 0.5 });
+```
+Adet kuralı: tartısız ürün → pozitif tam sayı ya da `0.5` / `1.5`; tartılı ürün → en çok 3 ondalık.
+Azaltılan adet aynı `lineId` ile iptal kaydı olur; `removeLines` satırı iptal kaydına taşır (kuver ve
+son ürün satırı çıkarılamaz). Kuru çalıştırma: `packets.validate` / `tables.validate`; masanın not ve
+kişi sayısı: `tables.update`.
+Kaynak grupları: `packets`, `tables`, `products`, `categories`, `paymentMethods`, `ingredients`,
+`users`, `customers`, `purchases`, `messaging`, `capabilities` — ve ödeme terminali sağlayıcıları için
+`payments`, `terminals`, `connectors`.
+
+```ts
+// Ödeme terminali sağlayıcısı (capability:payment.terminal:provide)
+const terminals = await client.terminals.list();        // terminalId'yi öğrenebileceğin TEK uç
+const declared = await client.terminals.capabilities({
+  terminalId: terminals[0].id,
+  capabilities: ['sale.card', 'sale.cash'],             // sözlük SABİT; tek hatalı değer TÜM isteği reddeder
+  methods: [                                            // ops — GÖNDERMEZSEN saklanan KORUNUR, [] TEMİZLER
+    { paymentMethodId: '11-credit', op: 'sale.card', bankBkmId: 62 },
+  ],
+});
+declared.droppedMethods;   // yetenek küçülünce budanan eşlemeler — YALNIZ budamada bulunur
+```
+
+**`terminals.setup` (SDK 4.1.0+)** — terminalin ödeme yöntemini panel ayarından yaz. Gövde YALNIZ
+`{ terminalId, paymentMethodId, settingsVersion? }` (`market` gönderme → `400 plugin.payment.unknownField`).
+```ts
+const r = await client.terminals.setup({ terminalId, paymentMethodId: '11-credit', settingsVersion: 9 });
+r.written;   // false = kayıt zaten aynıydı
+```
+
+**`settingsVersion` (SDK 4.1.0+) — eski yazım yenisini ezmesin.** İsteğe bağlı, pozitif güvenli tam
+sayı. Terminal başına yetenek ve kurulum ayarları için TEK sayaç tutulur. Gönderdiğin değer saklanan
+değerden büyük değilse `409 plugin.terminal.staleWrite` gelir; saklanan değer `ApiError.currentSettingsVersion`'dadır.
+```ts
+try {
+  await client.terminals.capabilities({ terminalId, capabilities, settingsVersion: 8 });
+} catch (e) {
+  if (e instanceof ApiError && e.code === 'plugin.terminal.staleWrite') {
+    e.currentSettingsVersion; // saklanan sürüm
+    // Eski içeriği yalnız numarayı büyüterek yeniden GÖNDERME. Kendi güncel ayarını ve olay
+    // sırasını kontrol et; eski işi bırak. Yazım hâlâ gerekiyorsa güncel içerikle hazırla.
+  }
+  throw e; // çakışma dahil hiçbir hata yutulmaz — çağıran ayarın kaydedilmediğini bilmeli
+}
+```
+
+**`terminal.enrolled` (SDK 4.1.0+)** — yeni cihaz kaydını yalnız kayıt kodunu üreten eklentiye bildirir.
+`data`'yı `parseTerminalEnrolledPayload(envelope.data)` ile çöz: kurulumda `terminals:read`/`terminals:write`
+yoksa `null` döner; zorunlu alan bozuksa `TypeError` atar. Teslim sırası garanti değildir — geçerli bağ en
+büyük `terminalCreatedAt`, eşitse en büyük `bindingVersion`. Detay: https://dev.restomenum.com/docs/api/connectors#enrolled
+
+⚠️ **Kimlik ayrımı:** bu üç grup **kurulum anahtarıyla** çalışır. Cihazın kendi uçları
+(`payments/{id}`, `{id}/result`, `ticket-cancel/result`) **cihaz oturum JWT'si** ister ve bu
+istemcide **bilerek yoktur** — aynı nesneye koymak, yanlış kimlikle çağırıp `401` almanın en kolay
+yolu olurdu.
+
+### Satış kilidi (SDK 4.2.0+)
+`client.tables.lock/unlock` · `client.packets.lock/unlock` (scope `sales:lock`, **YÜKSEK YETKİ**): gövde `{ tableId|packetId, uuid,
+idempotencyKey, operations, documentNo, reason }` → `{ id, lock: SaleLock | null, replayed }`. ⚠️ `reason` başka eklentilere görünür —
+müşteri verisi yazma. Kilitliyken diğer yazma uçlarının reddini `isSaleOperationLocked(e)` ile tanı (`e.saleOperationLock`); personel
+kilidi `sale_locked` ayrıdır. **4.3.0+:** `sale.reopen` kapanan hesabın geri açılmasını ve silinmesini durdurur; açıkken konur, `unlock` kapanmış satışta da
+çalışır (`sale.unlocked` → `closed`). `sale.unlocked` → `parseSaleUnlockedPayload`. Detay: https://dev.restomenum.com/docs/api/sale-lock
 
 ### Hata yönetimi
 REST hata kodları `ApiError`'a çevrilir; OAuth hataları `OAuthError`; imza `SignatureError`.
@@ -354,7 +446,26 @@ try {
 } catch (e) {
   if (e instanceof ApiError) {
     console.log(e.status, e.code);          // 404, "plugin.packets.notFound"
-    if (e.status === 429) wait(e.retryAfterSec); // Retry-After (sn)
+    if (e.code === 'plugin.rateLimited') wait(e.retryAfterSec); // hız sınırı; Retry-After (sn), başlık yoksa undefined
+    else if (e.code === 'internal' && e.retryable === true) retryLater(); // sunucu kararı (errorClass: e.errorClass)
+  }
+}
+```
+**4.1.0+:** `errorClass` / `retryable` alanları ve 429'da gövde kodunun korunması 4.1.0 ile geldi (4.0.0 her
+429'u `plugin.rateLimited` yapıyordu). `429` her zaman hız sınırı değildir: `internal` + `errorClass: 'quota'` da 429 döner. Dallanmayı `status`'a
+değil `code`'a göre yap; `internal` yanıtında yalnız `retryable: true` ise yeniden dene.
+`code === 'invalid_response_body'` (2xx ama gövde okunamadı) → sonuç **belirsiz**, yazım olmuş olabilir: ağ hatası
+gibi **aynı** idempotency anahtarıyla yeniden dene.
+Satır uçları (`addLines`/`setLineQuantity`/`removeLines`) kararlı makine kodunu **`errorCode`**'da
+verir (`code` eski uçlarla uyum için gövdedeki `message`'dır):
+```ts
+import { ApiError, isSaleLineErrorCode } from '@restomenum/plugin-sdk';
+try {
+  await client.packets.setLineQuantity({ id, idempotencyKey, expectedRevision, lineId, quantity: 1 });
+} catch (e) {
+  if (e instanceof ApiError && isSaleLineErrorCode(e.errorCode)) {
+    if (e.errorCode === 'revision_conflict') reload(e.currentRevision);   // yeniden oku, YENİ anahtarla dene
+    if (e.errorCode === 'packet_not_open') stop();                        // hesap kapalı — açılmaz
   }
 }
 ```
@@ -641,9 +752,11 @@ Detay: https://dev.restomenum.com/docs/i18n
 ## Katalog & tipler
 ```ts
 import { EVENT_TYPES, SCOPES, PII_SCOPES, isPiiScope, isEventType } from '@restomenum/plugin-sdk';
+import { TERMINAL_CAPABILITIES, MAPPABLE_OPS, isTerminalCapability, isMappableOp, parseTerminalEnrolledPayload } from '@restomenum/plugin-sdk';
 import { LOCALES, DEFAULT_LOCALE, LOCALE_LABELS, isLocale, resolveLocalized } from '@restomenum/plugin-sdk';
 import type { EventType, Scope, WebhookEnvelope, Customer, Packet, ActionRequest } from '@restomenum/plugin-sdk';
 import type { Locale, LocalizedText, SessionTokenClaims } from '@restomenum/plugin-sdk';
+import type { Terminal, TerminalCapability, MappableOp, TerminalMethodInput } from '@restomenum/plugin-sdk';
 ```
 
 ## İlgili

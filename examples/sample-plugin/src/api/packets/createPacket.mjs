@@ -1,5 +1,6 @@
 // POST /plugin-api/packets/create — Yeni paket/delivery siparişi oluştur. Scope: orders:write.
-// SDK: client.packets.create(body) -> { packetId }
+// SDK: client.packets.create(body) -> { packetId, docNo, docNoDate, businessDate }  (koddan teyitli)
+// ⚠️ Alan adı packetId — SDK tipi bir dönem `uuid` diyordu, YANLIŞTI (iç modelde uuid, dış sözleşmede packetId).
 // Gövde (gerçek, bkz. docs/api/packets-create):
 //   { customer:{ id, name, address, region?, addressDescription?, phone?, call? },  // id/name/address ZORUNLU
 //     cart:[ { product(ürün id ≤128), quantity(0.001..9999), options?(≤50 seçenek: { id } | { title } | "ad"; FİYAT BEYAN EDİLEMEZ),
@@ -14,16 +15,18 @@
 //     restaurantDelivery?, idempotencyKey?(≤128, ÖNERİLİR),
 //     callbackUrl?(https, webhookUrl ile aynı domain) }
 // ⚠️ Satır opsiyonel `lineId` + `metadata` taşıyabilir:
-//    lineId = KARARLI SATIR KİMLİĞİ — full-replace'te kimliği korumanın tek yolu (TSE/fiş zinciri).
-//      Biçim 1..64, alfanümerik başlar, "A-Z a-z 0-9 . _ : -"; `kuver`/`new` REZERVE (400
+//    lineId = KARARLI SATIR KİMLİĞİ — sipariş satırı sonra bu kimlikle hedeflenir (set-line-quantity /
+//      remove-lines) ve kimlik hiç değişmez (TSE/fiş zinciri).
+//      Biçim 8..64 (SAF RAKAM REDDEDİLİR — "00000001" sekiz karakterdir ama ayırt etmez),
+//      alfanümerik başlar, "A-Z a-z 0-9 . _ : -"; `kuver`/`new` REZERVE (400
 //      "Invalid lineId: <id>"); aynı istekte tekrar → 400 "Duplicate lineId: <id>"; İPTAL EDİLMİŞ
 //      (void) satırın kimliğini yeniden beyan → 409 "lineId belongs to a cancelled line".
 //      Gönderilmeyene platform üretir (ödemelerde "pay-" önekli) ve üretilenler beyan edilenlerle
 //      ÇAKIŞMAZ. Karışık sepet serbest: kimliksizler yeni kimlik alır, kimlikliler değişmez.
-//      🔑 ALTIN KURAL: kimliği HER İSTEKTE yeniden beyan et. Bu uçlar full-replace olduğu için
-//      beyan edilmeyen satır "silinmiş" sayılır ve üzerindeki TÜM metadata (BAŞKA eklentilerinki
-//      dahil) onunla gider. İstek reddedilmez — platform yalnız kaybı loglar. Kimliği kendi
-//      kaydından türet (kiosk-<sessionId>-<lineNo>) ve KENDİ TARAFINDA SAKLA.
+//      🔑 ÖDEME satırlarında ALTIN KURAL: update-payments tam değiştirir → kimliği HER İSTEKTE yeniden
+//      beyan et; beyan edilmeyen ödeme satırı "silinmiş" sayılır ve üzerindeki TÜM metadata (BAŞKA
+//      eklentilerinki dahil) onunla gider. Kimliği kendi kaydından türet (kiosk-<sessionId>-<lineNo>)
+//      ve KENDİ TARAFINDA SAKLA.
 //    metadata = OPAK korelasyon alanı (platform yorumlamaz, okumada döner). ŞEKİL BİR DİZİDİR:
 //      yazmada [{ key, value }], okumada [{ key, value, by }] — DÜZ MAP GÖNDERME, geriye uyum YOK
 //      → 400 "metadata must be an array of {key, value}". `by` yazar damgasını PLATFORM basar
@@ -48,6 +51,12 @@ export async function createPacket(client, body) {
   // Fiyatlar OTORİTERdir: satır fiyatı Restomenum ürün kaydından alınır; gövdede fiyat gönderilmez/yok sayılır.
   // idempotencyKey gönder → retry'da çift sipariş yazılmaz (24sa pencere). Ödeme satırı id'leri payment-methods/list'ten gelmeli.
   const created = await client.packets.create(body);
-  // Yanıt yalnız { packetId } döner → tam detayı client.packets.get(created.packetId) ile çek.
+  // Yanıt { packetId, docNo, docNoDate, businessDate } (son üçü null olabilir):
+  //   docNo        işletme-günü fiş numarası (number)
+  //   docNoDate    numaranın HANGİ SERİDEN/GÜNDEN kesildiği (YYYY-MM-DD)
+  //   businessDate satışın HANGİ İŞ GÜNÜNE ait olduğu (YYYY-MM-DD) — ⚠️ AYNI ŞEY DEĞİL; gün sınırı ve
+  //                geri-açmada ayrışırlar. ⚠️ businessDate pakete YAZILMAZ → packets/get ile geri
+  //                OKUNAMAZ; ihtiyacın varsa BU yanıttan kendi kaydına sakla.
+  // Tam detay: client.packets.get(created.packetId).
   return created;
 }

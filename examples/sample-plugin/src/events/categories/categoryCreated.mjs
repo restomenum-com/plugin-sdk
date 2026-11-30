@@ -1,5 +1,5 @@
 // src/events/categories/categoryCreated.mjs
-// category.created — Kategori oluşturuldu (canlı). Menü ağacına yeni ürün kategorisi eklendi.
+// category.created — Kategori oluşturuldu. Menü ağacına yeni ürün kategorisi eklendi.
 // envelope.data (gerçek): { id, title, image(CDN URL|null), rank, active, languages }
 // NOT: event payload'ı `color` DÖNDÜRMEZ (yalnız API categories/list/get'te var); `languages` gelir.
 // Önerilen scope: products:read.

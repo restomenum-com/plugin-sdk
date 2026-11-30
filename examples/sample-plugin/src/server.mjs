@@ -19,6 +19,8 @@ export function createServer({ config, routes }) {
           return await routes.capability(req, res, url);
         case 'GET /api/me':
           return await routes.session(req, res, url);
+        case 'POST /test/messaging-send':
+          return await routes.testSend(req, res, url);
         case 'GET /ui':
           return routes.ui(req, res, url);
         case 'GET /':

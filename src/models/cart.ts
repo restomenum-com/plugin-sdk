@@ -1,5 +1,6 @@
-// Sepet kalemi — DÖRT yazma ucu AYNI şemayı kullanır:
-//   packets/create · packets/update-orders · tables/create · tables/update-orders   (scope: orders:write)
+// Sepet kalemi — yazma uçları AYNI şemayı kullanır:
+//   packets/create · tables/create · packets/add-lines · tables/add-lines   (scope: orders:write)
+//   (packets/validate · tables/validate aynı şemayı yazmadan doğrular)
 //
 // ⚠️ Fiyat otoritesi PLATFORMDADIR: kalem fiyat GÖNDERMEZ; fiyat, kuver ve total tenant'ın ürün
 // kaydından hesaplanır. Kalemin etkileyebildiği tek mali alan `taxRate`'tir (aşağı bkz.).
@@ -75,68 +76,29 @@ export interface CartLine {
   /**
    * **Kararlı satır kimliği** — çağıran taşır, platform korur (Stripe `line_item.id` deseni).
    *
-   * `packets/update-orders` ve `tables/update-orders` sepetin **tamamını değiştirir**; alan
-   * gönderilmediğinde her yazımda satır kimlikleri yeniden üretilir. Almanya'da her satır kayıt anında
-   * TSE ile imzalandığı için "bu satır fişlendi mi?" sorusunun tek yanıtı satır kimliğidir — kimlik
-   * değişince zincir kopar. Bu alanla kimliği **sen** belirlersin.
+   * Almanya'da her satır kayıt anında TSE ile imzalandığı için "bu satır fişlendi mi?" sorusunun tek
+   * yanıtı satır kimliğidir. Bu alanla kimliği **sen** belirlersin; satır sonraki her işlemde
+   * (`setLineQuantity`, `removeLines`) bu kimlikle hedeflenir ve kimlik **hiç değişmez**.
    *
-   * **Biçim:** **8–64** karakter, **alfanümerik başlar**, `A-Z a-z 0-9 . _ : -` içerir.
+   * **Biçim:** **8–64** karakter, **alfanümerik başlar**, `A-Z a-z 0-9 . _ : -` içerir. **Saf rakamdan
+   * oluşan kimlik REDDEDİLİR** (`"1"`, `"42"` → `400 Invalid lineId`): bağımsız iki sayaç aynı
+   * değerleri üretir. Benzersizlik **doküman içidir**, global değil → anahtarını `(uuid, lineId)`
+   * çiftine çevir.
    *
-   * ⚠️ **KIRICI (⏳ sandbox'ta yayında, production'a çıkmadı):** alt sınır **1 → 8**'e çıktı ve
-   * **saf rakamdan oluşan kimlik REDDEDİLİR** (`"1"`, `"42"` → `400 Invalid lineId`). Sebep: saf
-   * sayaç kalıbı — bağımsız iki sayaç aynı değerleri üretir ve iki farklı satır aynı kimliği taşır.
-   * Sözleşme benzersizliği **doküman içinde** garanti eder, global değil → **anahtarını
-   * `(uuid, lineId)` çiftine çevir** (satış kimliği küresel, satır kimliği doküman içi).
-   * UUID'ler ve platformun ürettiği kimlikler (`masa-500-0699`, `pay-a3f1`) kuraldan etkilenmez.
-   *
-   * **Grandfather — mevcut satırların kilitlenmez.** Tam-sepet değiştirmede önceki yanıtta aldığın
-   * kimlikleri geri gönderirsin; kural konmadan önce yazılmış **zayıf** bir kimlik dokümanda duruyorsa
-   * onu reddetmek **ilgisiz satırlar dahil tüm isteğini** düşürür ve dokümanı kalıcı kilitlerdi.
-   * Bu yüzden: **biçim** geçersizse **her zaman 400** (affedilmez); biçim geçerli ama zayıfsa (<8 ya da
-   * saf rakam) → kimlik **dokümanda zaten varsa kabul** edilir, **yoksa 400** (yeni zayıf beyan).
-   * Kontrol transaction içinde yapılır — ek okuma maliyeti yoktur.
-   *
-   * ⚠️ **`packets/create` ve `tables/create` uçlarında grandfather YOKTUR:** yeni satış açarlar,
-   * karşılaştırılacak mevcut doküman yoktur → her zayıf kimlik yeni beyandır ve **400** alır.
-   *
-   * ℹ️ Platformun kendi ürettiği kısa kimlikler de düzeltildi: kimlik `<doküman kimliği>-<4 hex>`
-   * kuruluyor ve kısa masa adlarında (`b1`) 7 karaktere düşüyordu (`b1-1829`) — üretim artık prefix'i
-   * telafi ediyor (`b1-1d049`). Geri gönderdiğin platform kimlikleri kuraldan geçer.
-   * **Rezerve:** `kuver` ve `new` kullanılamaz (büyük/küçük harf farketmez; platform bu iki kimliği
-   * kendi üretir — kuver satırı ve "yeni satır" sentinel'i) → **400** `Invalid lineId: kuver`.
-   * **Benzersizlik:** aynı istekteki liste içinde tekrar edemez → **400** `Duplicate lineId: <id>`.
-   * Benzersizlik **istek içidir**; ancak **iptal edilmiş (void) bir satırın kimliğini yeniden beyan
-   * etmek reddedilir** → **409** `lineId belongs to a cancelled line` (aynı adisyonda aktif ve void
-   * satır aynı kimliği taşıyamaz — aksi halde "fişlendi mi, storno mu?" belirsizleşir).
-   * Gönderilmeyen satıra platform üretir ve **üretilen kimlikler beyan edilenlerle çakışmaz**.
+   * **Rezerve:** `kuver` ve `new` kullanılamaz (büyük/küçük harf farketmez) → **400** `Invalid lineId: kuver`.
+   * **Benzersizlik:** aynı istekte tekrar edemez → **400** (`duplicate_line_id`). `add-lines`'ta hesapta
+   * zaten olan kimlik → **409** `line_id_exists`; iptal edilmiş (void) satırın kimliği → **409**
+   * `line_id_cancelled` (aynı adisyonda aktif ve void satır aynı kimliği taşıyamaz).
+   * Gönderilmeyen satıra platform üretir ve **üretilen kimlik hesaptaki hiçbir kimlikle çakışmaz**.
    *
    * Okuma yanıtında satır hem `id` hem `lineId` ile döner (aynı değer — yazma/okuma simetrisi).
    *
-   * ⚠️ **ALTIN KURAL — kimliği HER İSTEKTE yeniden beyan et.** Kimlik korunması **koşulludur**: tam
-   * değiştirmede platform yalnız gelen sepetteki kimlikleri dokümandakilerle eşler. Beyan edilmeyen bir
-   * satır **"silinmiş" sayılır** ve üzerindeki **tüm** `metadata` — başka eklentilerin yazdıkları dahil —
-   * onunla birlikte gider. İstek reddedilmez (meşru satır silme de bu yola düşer) ama platform kaybı
-   * loglar. Kimliği kendi kaydından türet (`kiosk-<sessionId>-<lineNo>`) ve **kendi tarafında sakla**.
-   *
-   * **Kimlik korunursa satır durumu da korunur:** `created` zamanı (BQ/mali çıpa) **her zaman**
-   * taşınır; mutfak/depo alanları (`ready`, `storages`) yalnız **ürün aynıysa** taşınır — aynı
-   * `lineId` altında ürün değiştirmek bir *değiştirme* sayılır.
-   *
-   * **POS/panel kimliği KORUR:** personel panelinden mevcut bir masaya ürün eklemek tam değiştirme
-   * **değildir** (yeni satırlar mevcutların üzerine eklenir) → yazdığın `lineId`'ler değişmez. Satır
-   * iptali/indirim gibi panel işlemleri de kimliği taşır. Kuver satırı platform üretimidir ve kimliği
-   * sabittir: `kuver`.
-   *
    * **Masa taşıma/birleştirme:** kimlikler **korunur**; yalnız hedef masada aynı kimlik zaten varsa
-   * taşınan satır yeni kimlik alır (çakışma çözümü). Bir satırın yalnız bir kısmı taşınırsa kaynakta
-   * kalan parça kimliğini korur, taşınan parça **yeni kimlik alır** → bu senaryoda eşlemeyi `metadata`
-   * üzerinden sürdür (o satırla birlikte taşınır).
+   * taşınan satır yeni kimlik alır. Bir satırın yalnız bir kısmı taşınırsa kaynakta kalan parça
+   * kimliğini korur, taşınan parça **yeni kimlik alır** → bu senaryoda eşlemeyi `metadata` üzerinden
+   * sürdür (o satırla birlikte taşınır). Kuver satırı platform üretimidir ve kimliği sabittir: `kuver`.
    *
-   * ⚠️ **`lineId` içerik değişmezliği GARANTİ ETMEZ:** `orders:write` yetkili bir çağıran mevcut bir
-   * kimliği farklı ürün/fiyatla yeniden beyan edebilir (full-replace yetkisinin doğal sonucu). İmza
-   * doğrulaması mali sistemin işidir.
-   *
-   * Gönderilmezse davranış bugünküyle aynıdır (kimlik platformca üretilir).
+   * ⚠️ **`lineId` içerik değişmezliği GARANTİ ETMEZ** — imza doğrulaması mali sistemin işidir.
    */
   lineId?: string;
   /**

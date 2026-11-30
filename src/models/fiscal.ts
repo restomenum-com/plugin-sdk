@@ -15,13 +15,22 @@
 // doğrulanır; değilse tse.* öğesi SESSİZCE düşer. Yazılmış bir key hiçbir yoldan ÜZERİNE YAZILAMAZ.
 import type { CapabilityInvokeResult, CapabilityResponse, CapabilityError } from './capability.js';
 import type { ReceiptExtra } from './hook.js';
+import type { OrderLine } from './packet.js';
 
 /** DSFinV-K Belegtyp. Yeni tip eklemek geriye-uyumludur (whitelist sunucuda). */
 export type FiscalReceiptType = 'RECEIPT';
 
 /**
- * İmzalanan satışın türü — platformdaki iki adisyon kanalı. **İkisi de kabul edilir** (teyitli).
- * Tanınmayan bir değer → `400 plugin.fiscal.saleRequired`. Yeni tip eklemek additive'dir.
+ * İmzalanan satışın türü — platformdaki iki adisyon kanalı.
+ *
+ * ⚠️ **KAPSAM SINIRI: bu capability bugün YALNIZ `'packet'` kabul eder.**
+ * `'table'` **bilinçli olarak** desteklenmeyen tipler listesindedir ve **ayrı bir hata koduyla**
+ * reddedilir → masa satışları için capability yolu (ve oradan gelen `sequence`/`sequenceScope`)
+ * bugün **mevcut değildir**. Masa kapanışında mali blok **kapanış gate'i** üzerinden taşınır
+ * (`receiptExtras` — bkz. `models/hook.ts`).
+ *
+ * Tanınmayan bir değer → `400 plugin.fiscal.saleRequired`. Yeni tip eklemek additive'dir; aşağıdaki
+ * `'table'` uyarıları tip yeniden açıldığında geçerli olacak **kalıcı** tuzaklardır.
  *
  * 🔴 **`'table'` kullanırken DİKKAT — `tableId` OTURUM-TEKİL DEĞİLDİR.** Kat planındaki masa kimliği
  * KALICIDIR: masa kapanınca kaynak silinir, aynı masa **aynı id ile** yeniden açılır; oturumları
@@ -232,6 +241,37 @@ export interface FiscalDePayload {
   amountsPerVatRate: FiscalVatAmount[];
   /** PLATFORM doldurur: ödeme satırları + yöntemin `cash` bayrağı → CASH/NON_CASH. */
   amountsPerPaymentType: FiscalPaymentAmount[];
+  /**
+   * **Satış satırlarının tam listesi** — şekil kapanış gövdesindeki
+   * `orders[]` ile **birebir aynıdır** ({@link OrderLine}); DSFinV-K satır ayrıntısı (ARTIKELTEXT
+   * vb.) için kullanılır. `amountsPerVatRate` bunun KDV kovası özetidir — ikisi aynı satışı anlatır.
+   *
+   * ⚠️ **YA TAM YA HİÇ — KIRPILMAZ.** Satış **200 satırı** aşarsa liste **hiç konmaz** ve bunun
+   * yerine {@link FiscalDePayload.linesOmitted} gelir. Dolayısıyla:
+   * - alan **yoksa** → "satır yok" DEĞİL, "liste verilmedi" demektir (`linesOmitted`'a bak),
+   * - alan **varsa** → satışın **tamamıdır**, eksik satır olmaz.
+   *
+   * Alan gelmediğinde satır ayrıntısı gerekiyorsa `tables/get` · `packets/get` ile çekin.
+   */
+  lines?: OrderLine[];
+  /**
+   * {@link FiscalDePayload.lines} neden konmadı. Tek değer: `'too_many_lines'` (>200 satır).
+   * Alan geldiğinde `lines` **kesinlikle yoktur** — ikisi birlikte gelmez.
+   */
+  linesOmitted?: 'too_many_lines';
+  /**
+   * **Satışın kaçıncı durum değişikliği**. Zarftaki `sequence` ile **aynı
+   * sözleşme**: `sequenceScope` içinde **monoton**, atlanan numara **olabilir**, geri sarmaz.
+   *
+   * ⚠️ **OPSİYONEL — çözülemezse alan HİÇ KONMAZ** (`null` da gelmez): uydurma numara yayınlamaktansa
+   * "bilinmiyor" denir. Alan yoksa o istek için sıra karşılaştırmasını **atla**.
+   */
+  sequence?: number;
+  /**
+   * Satış hattının **opak** kimliği (`sq_` önekli). Karşılaştırma **daima aynı scope içinde**
+   * yapılır; farklı scope'lar arasında sıra ilişkisi **tanımsızdır**.
+   */
+  sequenceScope?: string;
   /** @deprecated Sözleşmeden çıktı — platform göndermez (bkz. {@link FiscalDeInput.reference}). */
   reference?: string;
 }

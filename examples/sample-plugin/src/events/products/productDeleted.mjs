@@ -1,4 +1,4 @@
-// product.deleted — Ürün silindi (canlı). data = silinen ürünün SON hâli (silinmeden önceki snapshot).
+// product.deleted — Ürün silindi. data = silinen ürünün SON hâli (silinmeden önceki snapshot).
 // envelope.data (gerçek): { id, title, category(kategori ID'si), price, tax, active, image(CDN URL|null),
 //   barcode, barcodeType, stock, languages?, options[]{ id?, title, min, max, multiple, choices[]{ id, title, price } } }
 // created/updated/deleted aynı şekil; yalnız type farklı. NOT: cost/recete ASLA gelmez (ticari sır).

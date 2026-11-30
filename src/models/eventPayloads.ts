@@ -27,6 +27,8 @@ import type {
   TableUpdatedPayload,
 } from './event.js';
 import type { Scope } from '../catalog.js';
+import type { SaleUnlockedPayload } from './saleLock/saleUnlocked.js';
+import { passthroughUnknown } from './passthrough.js';
 
 // ── Kendi modeli olmayan event payload'ları (gerçek fixture şeklinden) ──
 
@@ -88,6 +90,26 @@ export interface InvoiceStatusPayload {
   requestId: string;
   status: InvoiceIssueStatus;
   providerMessageId: string;
+  [extra: string]: unknown;
+}
+
+/**
+ * `terminal.enrolled` — yeni ödeme cihazı kaydoldu. YALNIZ kayıt kodunu üreten (sahip) eklentiye gider.
+ * Teslim sırası garanti DEĞİL: geçerli bağ önce en büyük `terminalCreatedAt`, eşitse en büyük `bindingVersion`.
+ */
+export interface TerminalEnrolledPayload {
+  terminalId: string;
+  connectorId: string;
+  /** Cihazın beyanı; `/^[A-Za-z0-9 ._-]{1,32}$/` dışındaki değer `null` gelir. */
+  platform: string | null;
+  /** `true` = terminal kaydı bu kurulumda doğdu; `false` = var olan terminale yeniden bağlandı. */
+  created: boolean;
+  /** Terminalin bağ sıra numarası: yeni kayıtta 1, her yeniden bağlamada +1. */
+  bindingVersion: number;
+  /** Terminal kaydının doğum zamanı (epoch ms). */
+  terminalCreatedAt: number;
+  /** Yalnız bilgi (epoch ms) — sıralama için KULLANMA. */
+  enrolledAt: number;
   [extra: string]: unknown;
 }
 
@@ -157,6 +179,62 @@ export interface DeliveryThrottledPayload {
   [extra: string]: unknown;
 }
 
+/**
+ * `delivery.exhausted` — tek bir teslim tüm denemelerde 2xx almadı (`dead`), artık yeniden gönderilmez.
+ * Kurulum başına saatte en çok bir kez gelir; o saatteki diğer tükenmeler yalnız portal teslim kayıtlarındadır.
+ */
+export interface DeliveryExhaustedPayload {
+  /** Tükenen teslimin kimliği — portal teslim kayıtlarından yeniden göndermek için. */
+  deliveryId: string;
+  /** Teslim edilemeyen olayın tipi (hiçbir zaman `delivery.*` değildir). */
+  eventType: string;
+  /** Teslim edilemeyen olayın zarf `id`'si. */
+  eventId: string | null;
+  attempts: number;
+  /** Son denemenin HTTP kodu; ağ hatası / zaman aşımında `null`. */
+  responseCode: number | null;
+  /** Unix ms. */
+  exhaustedAt: number;
+  hint: string;
+  [extra: string]: unknown;
+}
+
+const KNOWN_EXHAUSTED_KEYS: ReadonlySet<string> = new Set([
+  'deliveryId', 'eventType', 'eventId', 'attempts', 'responseCode', 'exhaustedAt', 'hint',
+]);
+
+/**
+ * `delivery.exhausted` olayının `data` alanını eşler (§18.4).
+ * Değer uydurulmaz: `deliveryId`/`eventType`/`hint` metin değilse, `attempts`/`exhaustedAt` güvenli tam sayı
+ * değilse, `eventId` metin ya da `null` değilse, `responseCode` tam sayı ya da `null` değilse `TypeError`.
+ * (`responseCode: null` = ağ hatası / zaman aşımı; bozuk değer bu anlama düşürülmez.) Tanınmayan alan taşınır.
+ */
+export function parseDeliveryExhaustedPayload(raw: unknown): DeliveryExhaustedPayload {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new TypeError('delivery.exhausted: nesne bekleniyordu');
+  }
+  const src = raw as Record<string, unknown>;
+  if (typeof src.deliveryId !== 'string') throw new TypeError('delivery.exhausted.deliveryId: string bekleniyordu');
+  if (typeof src.eventType !== 'string') throw new TypeError('delivery.exhausted.eventType: string bekleniyordu');
+  if (!Number.isSafeInteger(src.attempts)) throw new TypeError('delivery.exhausted.attempts: güvenli tam sayı bekleniyordu');
+  if (!Number.isSafeInteger(src.exhaustedAt)) throw new TypeError('delivery.exhausted.exhaustedAt: güvenli tam sayı bekleniyordu');
+  if (typeof src.hint !== 'string') throw new TypeError('delivery.exhausted.hint: string bekleniyordu');
+  if (src.eventId !== null && typeof src.eventId !== 'string') throw new TypeError('delivery.exhausted.eventId: string ya da null bekleniyordu');
+  if (src.responseCode !== null && !Number.isSafeInteger(src.responseCode)) {
+    throw new TypeError('delivery.exhausted.responseCode: tam sayı ya da null bekleniyordu');
+  }
+  return {
+    ...passthroughUnknown(src, KNOWN_EXHAUSTED_KEYS),
+    deliveryId: src.deliveryId,
+    eventType: src.eventType,
+    eventId: src.eventId as string | null,
+    attempts: src.attempts as number,
+    responseCode: src.responseCode as number | null,
+    exhaustedAt: src.exhaustedAt as number,
+    hint: src.hint,
+  };
+}
+
 /** Gövdesi boş olan lifecycle event'leri (`app.uninstalled`, `subscription.past_due|canceled`). */
 export type EmptyPayload = Record<string, never>;
 
@@ -176,7 +254,7 @@ export interface EventPayloadMap {
   'table.deleted': TableDeletedPayload;
   /** KAPANMIŞ satışın kaydı silindi — devir DEĞİL, storno sinyali. */
   'table.closed_deleted': ClosedSaleDeletedPayload;
-  /** ⏳ Sandbox'ta yayında: gate onayından SONRA kapanış düştü → kestiğin fişi storno et. */
+  /** Gate onayından SONRA kapanış düştü → kestiğin fişi storno et. */
   'table.close_aborted': TableCloseAbortedPayload;
   'packet.created': Packet;
   'packet.updated': PacketUpdatedPayload;
@@ -211,6 +289,10 @@ export interface EventPayloadMap {
   'purchase.granted': PurchaseGrantedPayload;
   'messaging.message.status': MessagingStatusPayload;
   'invoice.status': InvoiceStatusPayload;
+  // terminals:read / terminals:write yoksa veri boş gelir (data: {}).
+  'terminal.enrolled': TerminalEnrolledPayload | EmptyPayload;
+  // sales:lock yoksa veri boş gelir (data: {}) → parseSaleUnlockedPayload null döner.
+  'sale.unlocked': SaleUnlockedPayload | EmptyPayload;
   // lifecycle
   'app.installed': AppInstalledPayload;
   'app.uninstalled': EmptyPayload;
@@ -222,6 +304,7 @@ export interface EventPayloadMap {
   'delivery.restored': DeliveryRestoredPayload;
   'delivery.disabled': DeliveryDisabledPayload;
   'delivery.throttled': DeliveryThrottledPayload;
+  'delivery.exhausted': DeliveryExhaustedPayload;
 }
 
 /** Bir event tipinin payload'ı: `EventPayload<'packet.created'>` → `Packet`. */

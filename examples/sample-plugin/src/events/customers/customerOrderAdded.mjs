@@ -1,4 +1,4 @@
-// customer.order_added — Cari hesaba sipariş yazıldı / veresiye (canlı). Müşterinin açık hesabına ürün eklendi.
+// customer.order_added — Cari hesaba sipariş yazıldı / veresiye. Müşterinin açık hesabına ürün eklendi.
 // envelope.data (gerçek): { customerId, customer, orders[], amount, balance, currency?, amountExponent? }
 //   customer = allowlist { id, name?(PII), phone?(PII), address?(PII), total } (region OPSİYONEL).
 //   orders[] = müşteri-event satırı: { id, title, quantity, options[]{ id, title, price }, extra, note, lineTotalDecimal } — 'note' VAR, 'discount' YOK;

@@ -1,5 +1,5 @@
 // POST /plugin-api/tables/create — Dine-in masayı AÇAR (QR self-order / kiosk girişi). Scope: orders:write.
-// SDK: client.tables.create(body) -> { tableId, docNo, total, paid }  (total kuver DAHİL, Restomenum hesaplar)
+// SDK: client.tables.create(body) -> { tableId, docNo, docNoDate, total, paid }  (koddan teyitli; total kuver DAHİL, Restomenum hesaplar)
 // Gövde (bkz. docs/api/tables-create):
 //   { tableId(ZORUNLU — tables/layout'taki masa id'si), personCount?(0..999, kuver),
 //     cart?[<=200]{ product(ürün id ≤128), quantity(0.001..9999), options?(≤50 seçenek: { id } | { title } | "ad"; FİYAT BEYAN EDİLEMEZ),
@@ -13,16 +13,18 @@
 //                      lineId?, metadata? },
 //     idempotencyKey?(<=128, ÖNERİLİR) }
 // ⚠️ Satır opsiyonel `lineId` + `metadata` taşıyabilir:
-//    lineId = KARARLI SATIR KİMLİĞİ — full-replace'te kimliği korumanın tek yolu (TSE/fiş zinciri).
-//      Biçim 1..64, alfanümerik başlar, "A-Z a-z 0-9 . _ : -"; `kuver`/`new` REZERVE (400
+//    lineId = KARARLI SATIR KİMLİĞİ — sipariş satırı sonra bu kimlikle hedeflenir (set-line-quantity /
+//      remove-lines) ve kimlik hiç değişmez (TSE/fiş zinciri).
+//      Biçim 8..64 (SAF RAKAM REDDEDİLİR — "00000001" sekiz karakterdir ama ayırt etmez),
+//      alfanümerik başlar, "A-Z a-z 0-9 . _ : -"; `kuver`/`new` REZERVE (400
 //      "Invalid lineId: <id>"); aynı istekte tekrar → 400 "Duplicate lineId: <id>"; İPTAL EDİLMİŞ
 //      (void) satırın kimliğini yeniden beyan → 409 "lineId belongs to a cancelled line".
 //      Gönderilmeyene platform üretir (ödemelerde "pay-" önekli) ve üretilenler beyan edilenlerle
 //      ÇAKIŞMAZ. Karışık sepet serbest: kimliksizler yeni kimlik alır, kimlikliler değişmez.
-//      🔑 ALTIN KURAL: kimliği HER İSTEKTE yeniden beyan et. Bu uçlar full-replace olduğu için
-//      beyan edilmeyen satır "silinmiş" sayılır ve üzerindeki TÜM metadata (BAŞKA eklentilerinki
-//      dahil) onunla gider. İstek reddedilmez — platform yalnız kaybı loglar. Kimliği kendi
-//      kaydından türet (kiosk-<sessionId>-<lineNo>) ve KENDİ TARAFINDA SAKLA.
+//      🔑 ÖDEME satırlarında ALTIN KURAL: update-payments tam değiştirir → kimliği HER İSTEKTE yeniden
+//      beyan et; beyan edilmeyen ödeme satırı "silinmiş" sayılır ve üzerindeki TÜM metadata (BAŞKA
+//      eklentilerinki dahil) onunla gider. Kimliği kendi kaydından türet (kiosk-<sessionId>-<lineNo>)
+//      ve KENDİ TARAFINDA SAKLA.
 //    metadata = OPAK korelasyon alanı (platform yorumlamaz, okumada döner). ŞEKİL BİR DİZİDİR:
 //      yazmada [{ key, value }], okumada [{ key, value, by }] — DÜZ MAP GÖNDERME, geriye uyum YOK
 //      → 400 "metadata must be an array of {key, value}". `by` yazar damgasını PLATFORM basar
@@ -49,7 +51,7 @@
 //    Göndermezsen masa ödemesiz açılır; sonradan tables/update-payments ile yazarsın.
 // ⚠️ tableId UYDURULAMAZ: masa mağazanın salon planında tanımlı + aktif olmalı → bu yüzden eklenti
 //    orders:read (layout) scope'una da ihtiyaç duyar. Tanımsız/pasif masa → 400.
-// ⚠️ Masa zaten AÇIKSA 409 döner ve mevcut adisyona DOKUNULMAZ → kalem eklemek için tables/update-orders.
+// ⚠️ Masa zaten AÇIKSA 409 döner ve mevcut adisyona DOKUNULMAZ → kalem eklemek için tables/add-lines (api.lines.addLines).
 // ⚠️ Eklenti masayı KAPATAMAZ (kapanış çekirdek/personel akışında).
 export async function createTable(client, tableId, cart = [], { personCount = 0, payments, idempotencyKey } = {}) {
   // Fiyat OTORİTERdir: satır fiyatı Restomenum ürün kaydından okunur; gövdede fiyat yoktur.
@@ -67,7 +69,7 @@ export async function createTable(client, tableId, cart = [], { personCount = 0,
   return opened;
 }
 
-// Tipik QR self-order akışı: layout'tan masa id'si al → masayı aç → aynı oturumda update-orders.
+// Tipik QR self-order akışı: layout'tan masa id'si al → masayı aç → sonraki siparişleri tables/add-lines ile ekle.
 // idempotencyKey'i kendi oturum/sepet kimliğinden türet (kullanıcı iki kez gönderse de tek masa açılır);
 // iş hatasında (400/404/409) anahtar serbest kalır → düzeltip AYNI anahtarla tekrar denenebilir.
 export async function openTableFromLayout(client, sessionId, cart) {

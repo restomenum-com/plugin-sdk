@@ -28,7 +28,8 @@ export type MessagingChannel = 'whatsapp' | 'sms';
  *
  * Platform sözlüğü {@link MESSAGE_TEMPLATES}: id'ler platform-sahiplidir, sağlayıcı bunları kendi
  * kanal-onaylı şablonuna eşler → tenant sağlayıcı değiştirse de tüketici kodu değişmez.
- * ⏳ Relay doğrulaması (`templateUnsupported`) runtime'a geçene kadar sözlük CANLI DEĞİL.
+ * Relay kuralı: sağlayıcı şablon beyan ettiyse, beyanında olmayan sözlük id'si 400 `plugin.messaging.templateUnsupported` alır; sağlayıcı çağrılmaz.
+ * Beyan yoksa ya da id sözlük dışıysa istek geçer.
  */
 export interface MessagingTemplateRef {
   /**

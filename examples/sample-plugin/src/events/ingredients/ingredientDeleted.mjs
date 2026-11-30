@@ -1,4 +1,4 @@
-// ingredient.deleted — Malzeme silindi (canlı). Silinen malzemenin SON hâli gelir (created/updated ile aynı şekil).
+// ingredient.deleted — Malzeme silindi. Silinen malzemenin SON hâli gelir (created/updated ile aynı şekil).
 // envelope.data (gerçek): { id, title, unit, stock, alert, tax } — silinmeden önceki son snapshot.
 // Sızıntı önlemi: ort (maliyet), stocks, storages DÖNMEZ — yalnız toplam stock.
 // Önerilen scope: ingredients:read.

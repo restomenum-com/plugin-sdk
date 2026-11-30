@@ -46,7 +46,8 @@ export type {
   InvoiceIssuePayload, InvoiceStatusEventData,
 } from './models/invoice.js';
 
-export { RestomenumError, SignatureError, SessionError, OAuthError, ApiError } from './errors.js';
+export { RestomenumError, SignatureError, SessionError, OAuthError, ApiError, isSaleOperationLocked } from './errors.js';
+export type { ApiErrorDetails } from './errors.js';
 
 export { verifyWebhookSignature, signPayload } from './signature.js';
 export type { VerifyOptions } from './signature.js';
@@ -84,6 +85,7 @@ export type {
   PurchaseGrantedPayload,
   MessagingStatusPayload,
   InvoiceStatusPayload,
+  TerminalEnrolledPayload,
   AppInstalledPayload,
   SubscriptionActivatedPayload,
   CustomerRedactPayload,
@@ -91,24 +93,45 @@ export type {
   DeliveryRestoredPayload,
   DeliveryDisabledPayload,
   DeliveryThrottledPayload,
+  DeliveryExhaustedPayload,
   EmptyPayload,
 } from './models/eventPayloads.js';
+export { parseDeliveryExhaustedPayload } from './models/eventPayloads.js';
 // Test/geliştirme: imzalı, şekli geçerli zarf üretimi (zorunlu alan atlanamaz).
 export { buildTestEnvelope, signTestEnvelope } from './testing.js';
 export type { BuildEnvelopeOptions, SignedEnvelope } from './testing.js';
 export type { Customer, CustomerPage } from './models/customer.js';
-/** Sepet satırı — packets/create · packets/update-orders · tables/create · tables/update-orders ORTAK şeması. */
+/** Sepet satırı — packets/create · tables/create · packets|tables/add-lines ORTAK şeması. */
 export type { CartLine, CartOptionInput } from './models/cart.js';
-export type { OrderLine, OrderOption, PaymentLine, PaymentWriteLine, Packet, PacketCustomer, PacketSummary, PacketCreateResult, PacketUpdateResult, PacketOrdersResult, PacketPaymentsResult, CreatePacketCustomer, CreatePacketInput, UpdatePacketOrdersInput, UpdatePacketPaymentsInput } from './models/packet.js';
+export type { OrderLine, OrderOption, PaymentLine, PaymentWriteLine, PaymentWriteMode, PaymentStatus, PaymentAttemptState, PaymentStatusInput, PaymentStatusResult,
+  ConnectorCodeResult, Connector, ConnectorStatus, RevokeConnectorInput, ConnectorRevokeResult, Packet, PacketCustomer, PacketSummary, PacketCreateResult, PacketUpdateResult, PacketPaymentsResult, CreatePacketCustomer, CreatePacketInput, UpdatePacketPaymentsInput } from './models/packet.js';
 /** Satışın tüketim biçimi — `dine_in` | `takeaway` | `delivery` (masa hesaplarında daima `dine_in`). */
 export { SALE_TYPES } from './models/packet.js';
 export type { SaleType } from './models/packet.js';
-export type { Table, TableSummary, FloorPlanTable, FloorPlanSection, CreateTableLine, CreateTableInput, UpdateTableOrdersInput, UpdateTablePaymentsInput, TableCreateResult, TableOrdersResult, TablePaymentsResult } from './models/table.js';
+export type { Table, TableSummary, FloorPlanTable, FloorPlanSection, CreateTableLine, CreateTableInput, UpdateTablePaymentsInput, UpdateTableInput, TableCreateResult, TableUpdateResult, TablePaymentsResult } from './models/table.js';
+export { parseTableUpdateResult } from './models/table.js';
+// Satır uçları (paket = masa): add-lines · set-line-quantity · remove-lines.
+export { SALE_LINE_ERROR_CODES, isSaleLineErrorCode, parseSaleLineResult } from './models/saleLineOps.js';
+export type { SaleLineErrorCode, SaleLineWriteBase, AddLinesInput, SetLineQuantityInput, RemoveLinesInput, SaleLineSummary, SaleLineResult } from './models/saleLineOps.js';
+// Satış kilidi: tables|packets/lock · unlock + sale.unlocked olayı + 409 sale_operation_locked.
+export {
+  SALE_LOCK_OPERATIONS, SALE_LOCK_ERROR_CODES, SALE_OPERATION_LOCKED,
+  isSaleLockOperation, parseSaleLock, parseSaleLockResult, parseSaleOperationLockInfo, withMappedSaleLock,
+} from './models/saleLock/saleLock.js';
+export type {
+  SaleLockOperation, SaleLockErrorCode, SaleLockInputBase, SaleLockOperationsInput, SaleUnlockOperationsInput,
+  TableLockInput, TableUnlockInput, PacketLockInput, PacketUnlockInput, SaleLock, SaleLockResult, SaleOperationLockInfo,
+} from './models/saleLock/saleLock.js';
+export { parseSaleUnlockedPayload } from './models/saleLock/saleUnlocked.js';
+export type { SaleUnlockedPayload, SaleUnlockedBy } from './models/saleLock/saleUnlocked.js';
+// Kuru çalıştırma (packets/validate · tables/validate).
+export { VALIDATION_FINDING_CODES, parseValidationResult } from './models/validation.js';
+export type { ValidationFindingCode, ValidationFinding, ValidationResult } from './models/validation.js';
 // Hesap yaşam döngüsü (table|packet .updated/.reopened/.deleted) — zarftaki `actor` + gövde tipleri.
 export { ACTOR_TYPES, ACTOR_ROLES, CHANGED_REASONS, DELETE_REASONS, MOVED_TO_TYPES, DELETE_REASON_TARGETS, CLOSE_ABORT_REASONS, PACKET_STATUSES, ACCOUNT_LIFECYCLE_EVENTS, isAccountLifecycleEvent, isOwnEcho, accountKey } from './models/event.js';
-export type { Actor, ActorType, ActorRole, Origin, ChangedReason, DeleteReason, MovedToType, MovedTo, ReopenedFrom, CancelledLine, TableUpdatedPayload, TableReopenedPayload, TableDeletedPayload, PacketUpdatedPayload, PacketReopenedPayload, PacketDeletedPayload, ClosedSaleDeletedPayload, TableCloseAbortedPayload, CloseAbortReason, PacketStatusChangedPayload, PacketStatus, AccountLifecyclePayload, AccountLifecycleEvent } from './models/event.js';
+export type { Actor, ActorType, ActorRole, Origin, ChangedReason, DeleteReason, MovedToType, MovedTo, ReopenedFrom, CancelledLine, TableUpdatedPayload, TableReopenedPayload, TableDeletedPayload, PacketUpdatedPayload, PacketReopenedPayload, PacketDeletedPayload, ClosedSaleDeletedPayload, TableCloseAbortedPayload, PacketCloseAbortedPayload, CloseAbortReason, PacketStatusChangedPayload, PacketStatus, AccountLifecyclePayload, AccountLifecycleEvent } from './models/event.js';
 // Satır düzeyi delta (`*.updated` → `data.lineChanges`) — canlı; alan yalnız satır değişiminde konur.
-export { LINE_CHANGE_OPS, isKnownLineChangeOp } from './models/lineChange.js';
+export { LINE_CHANGE_OPS, isKnownLineChangeOp, shouldReverse } from './models/lineChange.js';
 export type {
   LineChange, LineChangeOp, KnownLineChangeOp, RemoveReason, LineMovedFrom, LineMovedTo,
   LineChangeCreated, LineChangeUpdated, LineChangeCancelled, LineChangeRemoved,
@@ -143,3 +166,5 @@ export type {
   MessagingDeliveryStatus, MessagingStatusReport, MessagingStatusReportResult, MessagingStatusEventData,
   RecipientResolverClient,
 } from './models/messaging.js';
+export { TERMINAL_CAPABILITIES, MAPPABLE_OPS, isTerminalCapability, isMappableOp, parseTerminal, parseTerminalList, parseDeclaredCapabilities, parseTerminalEnrolledPayload, parseTerminalSetupResult } from './models/terminal.js';
+export type { Terminal, TerminalCapability, MappableOp, TerminalMethod, TerminalMethodInput, DeclareCapabilitiesInput, DeclaredCapabilities, SetupTerminalInput, TerminalSetupSummary, TerminalSetupResult } from './models/terminal.js';

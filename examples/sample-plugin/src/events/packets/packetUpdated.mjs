@@ -1,10 +1,11 @@
-// packet.updated — Paket/teslimat hesabında kalem veya ödeme değişti (canlı).
+// packet.updated — Paket/teslimat hesabında kalem veya ödeme değişti.
 // `table.updated` ile AYNI sözleşme; masaya özgü alanlar yerine paket alanları gelir.
 //
 // envelope.actor (zarfta, data'nın DIŞINDA): { type, userId?, role?, pluginId? }.
 //   Değişikliği bir EKLENTİ yaptıysa actor.pluginId onu gösterir. ⚠️ YAZAN EKLENTİYE DE TESLİM EDİLİR —
-//   döngü koruması SENDE (isOwnEcho). actor.userId/role DOĞRULANMAZ (PIN ile seçilir); doğrulanmış
-//   atıf için envelope.origin.deviceId kullan.
+//   döngü koruması SENDE (isOwnEcho). actor.userId/role DOĞRULANMAZ (PIN ile seçilir) → denetim izi
+//   olarak yaz. ⚠️ envelope.origin (deviceId) SÖZLEŞMEDEN ÇIKTI — platform göndermiyor; mali/kasa
+//   atfını ona dayandırma (kasa kimliği SENİN beyanın: fiscal.de → registerId).
 // envelope.data: `packets/get` ile aynı kanonik şekil + cancels[] + changed + lineChanges[]. Paket ek
 //   alanları: packetId, entegrasyon, orderCode, isScheduled, scheduledDate, paymentNote, customer, note.
 //

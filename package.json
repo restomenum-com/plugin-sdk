@@ -1,7 +1,7 @@
 {
   "name": "@restomenum/plugin-sdk",
-  "version": "3.1.0",
-  "description": "Restomenum eklenti platformu i\u00e7in resmi geli\u015ftirici SDK's\u0131 \u2014 webhook imza do\u011frulama, OAuth token exchange, Callback API istemcisi, event/scope katalogu, tipler.",
+  "version": "4.3.0",
+  "description": "Restomenum eklenti platformu için resmi geliştirici SDK'sı — webhook imza doğrulama, OAuth token exchange, Callback API istemcisi, event/scope katalogu, tipler.",
   "type": "module",
   "engines": {
     "node": ">=20"

@@ -1,13 +1,14 @@
-// npm run test:orders — packets/tables ORDER-CONTEXT yazma uçları (geri kalan 7; create + full-replace).
+// npm run test:orders — packets/tables ORDER-CONTEXT yazma uçları (create + satır işlemleri + ödeme).
 // ⚠️ CANLI SİPARİŞ OLUŞTURUR/DEĞİŞTİRİR — yalnızca TEST mağazasında:
-//   • packets: yeni bir TEST paketi yaratır (API'de silinemez → panelden iptal et) ve üzerinde update/update-orders/update-payments dener.
+//   • packets: yeni bir TEST paketi yaratır (API'de silinemez → panelden iptal et) ve üzerinde update/add-lines/
+//     set-line-quantity/remove-lines/update-payments dener.
 //   • tables: layout'taki KAPALI bir masayı AÇAR (tables/create — eklenti kapatamaz, panelden kapat)
 //     ve mevcut siparişi bozmamak için BOŞ bir masaya sipariş yazar (panelden temizle).
-//   ⏳ tables.create backend dağıtımı tamamlanana kadar ✗ verir (uç henüz yayında değil) — beklenen.
 // Gerçek yanıtları test/responses/'a yakalar (SDK modelle, §18.3). Kullanım: API_KEY=… npm run test:orders
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { RestomenumClient, ApiError } from '@restomenum/plugin-sdk';
 
 const apiKey = process.env.API_KEY;
@@ -28,7 +29,7 @@ const call = async (name, fn) => {
     return r;
   } catch (e) {
     fail++;
-    console.log(`✗ ${name} → ${e instanceof ApiError ? `${e.status} ${e.code ?? ''}` : e.message}`);
+    console.log(`✗ ${name} → ${e instanceof ApiError ? `${e.status} ${e.errorCode ?? e.code ?? ''}` : e.message}`);
     return null;
   }
 };
@@ -39,8 +40,8 @@ const productId = prods?.data?.[0]?.id;
 const pms = await client.paymentMethods.list();
 const pm = Array.isArray(pms) ? pms[0] : pms?.data?.[0]; // { id, title }
 const open = await client.tables.open().catch(() => []);
-// tables.update-orders AÇIK masa doc'u ister (boş/kapalı masa → 404). Mevcut siparişi olan bir açık masayı
-// kullan (paid:0 tercih → ödeme constraint'i yok). ⚠️ bu masanın MEVCUT sipariş kalemleri test sepetiyle DEĞİŞTİRİLİR.
+// Satır uçları AÇIK masa ister (kapalı masa → 404 table_not_open; masa AÇILMAZ). paid:0 tercih → ödeme kısıtı yok.
+// ⚠️ Bu masaya bir test satırı EKLENİR, adedi değiştirilir ve çıkarılır (iptal kaydı olarak kalır).
 const openTable = (open ?? []).find((t) => (t.paid ?? 0) === 0)?.tableId ?? (open ?? [])[0]?.tableId;
 // tables.create KAPALI masa ister (açık masa → 409). tableId layout'tan gelmeli (uydurulamaz → 400).
 const sections = await client.tables.layout().catch(() => []);
@@ -51,7 +52,26 @@ console.log(`▶ order-context writes — ürün=${productId} ödeme=${pm?.id} a
 if (!productId) { console.error('✗ ürün yok → test edilemez'); process.exit(1); }
 const pay = pm ? [{ price: 1, id: pm.id, title: pm.title }] : [];
 
-// — PACKETS: yeni TEST paketi → update → update-orders → update-payments —
+// Satır akışı (paket = masa aynı sözleşme): ekle 2 → adet 1 → çıkar. Her işlem kendi idempotencyKey'i +
+// bir önceki yanıtın revision'ı ile (expectedRevision) gönderilir.
+const kindGroup = (kind) => (kind === 'table' ? client.tables : client.packets);
+async function lineFlow(kind, id) {
+  const g = kindGroup(kind);
+  const sale = await call(`${kind}s.get`, () => g.get(id));
+  if (!sale) return;
+  const added = await call(`${kind}s.add-lines`, () => g.addLines({
+    id, idempotencyKey: randomUUID(), expectedRevision: sale.revision, items: [{ product: productId, quantity: 2 }],
+  }));
+  const lineId = added?.lines?.[0]?.lineId;
+  if (!lineId) return;
+  const set = await call(`${kind}s.set-line-quantity`, () => g.setLineQuantity({
+    id, idempotencyKey: randomUUID(), expectedRevision: added.revision, lineId, quantity: 1,
+  }));
+  if (!set) return;
+  await call(`${kind}s.remove-lines`, () => g.removeLines({ id, idempotencyKey: randomUUID(), expectedRevision: set.revision, lineIds: [lineId] }));
+}
+
+// — PACKETS: yeni TEST paketi → update → add-lines → set-line-quantity → remove-lines → update-payments —
 const created = await call('packets.create', () => client.packets.create({
   customer: { id: 'sdk-test', name: 'SDK Test', address: 'Test Adres' },
   cart: [{ product: productId, quantity: 1 }],
@@ -61,11 +81,11 @@ const created = await call('packets.create', () => client.packets.create({
 const packetId = created?.packetId;
 if (packetId) {
   await call('packets.update', () => client.packets.update({ packetId, note: 'sdk-test-not' }));
-  await call('packets.update-orders', () => client.packets.updateOrders({ packetId, cart: [{ product: productId, quantity: 2 }] }));
+  await lineFlow('packet', packetId);
   await call('packets.update-payments', () => client.packets.updatePayments({ packetId, payments: pay }));
   console.log(`  ⓘ test paketi ${packetId} AÇIK kaldı (API'de silinemez) → panelden iptal et.`);
 } else {
-  console.log('• packets.update/orders/payments atlandı: create packetId dönmedi.');
+  console.log('• packets.update/lines/payments atlandı: create packetId dönmedi.');
 }
 
 // — TABLES: KAPALI masayı AÇ (⚠️ gerçek adisyon oluşur; eklenti kapatamaz → panelden kapat) —
@@ -81,11 +101,11 @@ if (closedTable) {
   console.log('• tables.create atlandı: layout\'ta kapalı masa yok (hepsi açık → 409).');
 }
 
-// — TABLES: AÇIK masaya full-replace (⚠️ mevcut sipariş kalemleri DEĞİŞİR) → ödeme —
+// — TABLES: AÇIK masaya satır ekle → adet → çıkar → ödeme —
 if (openTable) {
-  await call('tables.update-orders', () => client.tables.updateOrders({ tableId: openTable, cart: [{ product: productId, quantity: 1 }] }));
+  await lineFlow('table', openTable);
   await call('tables.update-payments', () => client.tables.updatePayments({ tableId: openTable, payments: pay }));
-  console.log(`  ⓘ ${openTable} masasının MEVCUT siparişi test sepetiyle DEĞİŞTİRİLDİ → panelden düzelt.`);
+  console.log(`  ⓘ ${openTable} masasına test satırı eklendi ve çıkarıldı (iptal kaydı kalır) → panelden kontrol et.`);
 } else {
   console.log('• tables write atlandı: açık masa yok.');
 }
