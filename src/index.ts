@@ -46,7 +46,7 @@ export type {
   InvoiceIssuePayload, InvoiceStatusEventData,
 } from './models/invoice.js';
 
-export { RestomenumError, SignatureError, SessionError, OAuthError, ApiError, isSaleOperationLocked } from './errors.js';
+export { RestomenumError, SignatureError, WebhookPayloadError, SessionError, OAuthError, ApiError, isSaleOperationLocked } from './errors.js';
 export type { ApiErrorDetails } from './errors.js';
 
 export { verifyWebhookSignature, signPayload } from './signature.js';
@@ -136,7 +136,20 @@ export type {
   LineChange, LineChangeOp, KnownLineChangeOp, RemoveReason, LineMovedFrom, LineMovedTo,
   LineChangeCreated, LineChangeUpdated, LineChangeCancelled, LineChangeRemoved,
 } from './models/lineChange.js';
-export type { Product, ProductOption, ProductChoice } from './models/product.js';
+export type { CreateProductInput, Product, ProductChoice, ProductChoiceInput, ProductLanguage, ProductOption, ProductOptionInput, UpdateProductInput } from './models/product.js';
+export { parseProduct } from './models/product.js';
+// Ürün ve kategori görseli ({products|categories}/set-image · remove-image).
+export { parseCatalogImageResult } from './models/catalogImages/catalogImage.js';
+export type { SetCatalogImageInput, RemoveCatalogImageInput, CatalogImageResult } from './models/catalogImages/catalogImage.js';
+export { parseCatalogVisibilityResult } from './models/catalogVisibility/catalogVisibility.js';
+export type { SetCatalogVisibilityInput, CatalogVisibilityResult } from './models/catalogVisibility/catalogVisibility.js';
+// Ürün çevirisi (products/update-translations).
+export { TRANSLATION_LANGUAGES, isTranslationLanguageKey } from './models/translations/languages.js';
+export type { TranslationLanguageKey } from './models/translations/languages.js';
+export { parseUpdateProductTranslationsResult } from './models/translations/productTranslations.js';
+export type {
+  ProductTranslation, ProductTranslationInput, UpdateProductTranslationsInput, UpdateProductTranslationsResult,
+} from './models/translations/productTranslations.js';
 export type { Category } from './models/category.js';
 export type { PaymentMethod } from './models/paymentMethod.js';
 export type { Ingredient } from './models/ingredient.js';
@@ -145,6 +158,7 @@ export type { Purchase, PurchaseStatus, PurchaseType, CreatePurchaseInput, Creat
 export type { DeleteResult, LineMetadataInput, LineMetadataItem } from './models/common.js';
 export { actionResponse } from './models/action.js';
 export type { ActionRequest, ActionResponse, ActionLevel, ActionDisplay } from './models/action.js';
+export type { RequestActor } from './models/identity/requestActor.js';
 export {
   gateResponse, receiptExtra, requiredScopeForReceiptExtraKey,
   RECEIPT_EXTRA_LIMITS, RECEIPT_EXTRA_OWNED_NAMESPACES,

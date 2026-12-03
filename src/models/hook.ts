@@ -9,6 +9,7 @@ import type { OrderLine, PaymentLine, SaleType } from './packet.js';
 import type { ReopenedFrom } from './event.js';
 import type { LineMetadataItem } from './common.js';
 import type { Environment } from '../config.js';
+import type { RequestActor } from './identity/requestActor.js';
 
 /**
  * Kapanış gate'i `data.payments[]` satırı — GERÇEK gövdeden doğrulandı.
@@ -116,8 +117,8 @@ export interface GateRequest<TData = unknown> {
   data?: TData;
   /** Yalnız `ui.kind` form/iframe ise — anahtarlar SENİN form field key'lerin. */
   formData?: Record<string, string | number | boolean>;
-  /** İşlemi yapan kullanıcı (imzalı gövdede → güvenilir). */
-  actor: { userId?: string; role?: string };
+  /** İşlemi yapan kullanıcı. İmzalıdır; ama userId/role'e yalnız staffVerified === true iken güven (bkz. RequestActor). */
+  actor: RequestActor;
   /**
    * ⚠️ **OPSİYONEL — FALLBACK ZORUNLU.** Çağıranın **arayüz dili** (işletme ayarı değil: metni
    * OKUYACAK kişinin gördüğü dil). BCP-47 birincil alt-etiketi, küçük harf — `"de"`, `"tr"`, `"en"`.

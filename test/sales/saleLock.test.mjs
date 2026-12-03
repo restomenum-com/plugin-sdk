@@ -6,7 +6,7 @@ import {
   parseSaleLock, parseSaleLockResult, parseSaleOperationLockInfo, parseSaleUnlockedPayload,
   isSaleLockOperation, isSaleOperationLocked, SALE_LOCK_OPERATIONS, isSaleLineErrorCode,
   RestomenumClient, ApiError, EVENT_TYPES, SCOPES,
-} from '../dist/index.js';
+} from '../../dist/index.js';
 
 const LOCK = {
   valid: true,

@@ -9,6 +9,14 @@ export interface Category {
   color?: string;
   rank: number;
   active: boolean;
+  /**
+   * QR menüde gizli mi (mağaza `=== true` ile üretir; ayar hiç girilmediyse `false`). Yazmak: `categories.setVisibility`.
+   * Kategori gizlenince içindeki ürünlerin kendi ayarı değişmez. İsteğe bağlı: alanı göndermeyen eski mağaza ve elle kurulan nesne.
+   * firebase 876a90b3a helpers/pluginCategoryData.js.
+   */
+  hiddenOnQrMenu?: boolean;
+  /** Web mağazada gizli mi. {@link Category.hiddenOnQrMenu} ile aynı kural. */
+  hiddenOnWebStore?: boolean;
   /** Çoklu dil (varsa). */
   languages?: Record<string, unknown>;
   /** İleriye dönük (additive) alanlar. */

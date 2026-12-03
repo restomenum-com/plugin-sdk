@@ -8,7 +8,7 @@
 // Çalıştır: npm test   (önce build eder; testler dist/ üzerinden koşar — tüketicinin gördüğü kod.)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseEnvelope, parseCapabilityRequest } from '../dist/index.js';
+import { parseEnvelope, parseCapabilityRequest } from '../../dist/index.js';
 
 const envelope = (extra = {}) =>
   JSON.stringify({

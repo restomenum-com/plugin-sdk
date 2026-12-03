@@ -6,6 +6,7 @@ import type { AnyWebhookEnvelope, WebhookEnvelope } from '../models/envelope.js'
 import { parseCapabilityRequest } from '../models/capability.js';
 import type { CapabilityRequest } from '../models/capability.js';
 import { normalizeEnvironment } from '../config.js';
+import { WebhookPayloadError } from '../errors.js';
 import type { Environment } from '../config.js';
 
 export interface WebhookVerifyOptions extends VerifyOptions {
@@ -29,6 +30,8 @@ export interface WebhookVerifyOptions extends VerifyOptions {
 /**
  * Framework-agnostik: ham gövde + imza header + tenant secret → doğrulanmış envelope, ya da null.
  * null → imza/şekil geçersiz → çağıran 401 dönmeli. ham gövde DEĞİŞTİRİLMEMİŞ olmalı (imza ham bayt üzerinden).
+ * İmza GEÇERLİ ama olay verisi sözleşmeye uymuyorsa {@link WebhookPayloadError} fırlatır → çağıran
+ * `400 invalid_payload` dönmeli ve kaydetmeli (401 değil: sorun anahtarda değil veride).
  *
  * Tip parametresi VERMEZSEN {@link AnyWebhookEnvelope} döner: `type` ile daraltınca `data` otomatik
  * doğru payload tipine iner (elle cast yok):
@@ -58,10 +61,15 @@ export async function verifyAndParseWebhook(
   options: WebhookVerifyOptions,
 ): Promise<WebhookEnvelope<unknown> | null> {
   let envelope: WebhookEnvelope<unknown>;
+  let payloadError: WebhookPayloadError | undefined;
   try {
     envelope = parseEnvelope(rawBody);
-  } catch {
-    return null;
+  } catch (err) {
+    // Zarf okunamıyorsa (JSON/kimlik/tenant yok) imza da sınanamaz → null (401). Yalnız veri bozuksa
+    // zarfın üst alanlarıyla imzayı yine doğrula: hatayı ancak imza geçerliyse veri hatası olarak bildir.
+    if (!(err instanceof WebhookPayloadError)) return null;
+    payloadError = err;
+    envelope = err.envelope;
   }
   const secret = await options.getSecret(
     envelope.tenantId,
@@ -70,6 +78,7 @@ export async function verifyAndParseWebhook(
   );
   if (!secret) return null;
   if (!verifyWebhookSignature(rawBody, signatureHeader, secret, options)) return null;
+  if (payloadError) throw payloadError;
   return envelope;
 }
 
@@ -119,7 +128,8 @@ interface MinimalRes {
 /**
  * Express middleware üretir. Ham gövdeyi `req.rawBody` (string/Buffer) ya da Buffer `req.body`'den okur
  * (express.raw veya verify ile ham gövdeyi sakladığından emin ol — imza ham bayt ister).
- * İmza geçersizse 401; geçerliyse handler çağrılır, handler yanıt yazmadıysa 200 { ok:true }.
+ * İmza geçersizse 401; imza geçerli ama veri bozuksa 400 `invalid_payload` (kayda yazılır); geçerliyse handler
+ * çağrılır, handler yanıt yazmadıysa 200 { ok:true }.
  */
 export function expressWebhook<T = unknown>(
   options: WebhookVerifyOptions,
@@ -131,7 +141,15 @@ export function expressWebhook<T = unknown>(
       : Buffer.isBuffer(req.rawBody) ? req.rawBody.toString('utf8')
       : Buffer.isBuffer(req.body) ? req.body.toString('utf8')
       : '';
-    const envelope = await verifyAndParseWebhook<T>(raw, req.headers['x-restomenum-signature'], options);
+    let envelope: WebhookEnvelope<T> | null;
+    try {
+      envelope = await verifyAndParseWebhook<T>(raw, req.headers['x-restomenum-signature'], options);
+    } catch (err) {
+      if (!(err instanceof WebhookPayloadError)) throw err;
+      console.error(`[restomenum] geçersiz olay verisi (event ${err.envelope.id}): ${err.message}`);
+      res.status(400).json({ error: 'invalid_payload' });
+      return;
+    }
     if (!envelope) {
       res.status(401).json({ error: 'invalid_signature' });
       return;

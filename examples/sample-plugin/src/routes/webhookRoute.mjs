@@ -1,5 +1,5 @@
 // POST /webhook — event + lifecycle alıcısı.
-// SDK verifyAndParseWebhook: ham gövde + imza header + tenant secret → doğrulanmış envelope ya da null (→401).
+// SDK verifyAndParseWebhook: ham gövde + imza header + tenant secret → doğrulanmış envelope ya da null (→401); imzalı ama bozuk veride WebhookPayloadError (→400).
 // Adımlar: ham gövde oku → SDK doğrula+parse → dedup → SIRA kontrolü → tipine göre handler'a yönlendir
 // (src/events) → 2xx.
 import {
@@ -19,11 +19,20 @@ export function makeWebhookRoute({ installStore, seenEventStore, saleSequenceSto
     }
 
     // SDK tek adımda: parse (tenantId+environment için) → getSecret(tenantId, environment) → HMAC
-    // doğrula (ham gövde, ±5 dk, timing-safe). null → şekil/imza geçersiz → 401.
+    // doğrula (ham gövde, ±5 dk, timing-safe). null → şekil/imza geçersiz → 401; imzalı bozuk veri → 400.
     // Kurulum ORTAMLA birlikte aranır: aynı tenant iki ortamda kurulu olabilir, secret'lar ayrıdır.
-    const envelope = await verifyAndParseWebhook(rawBody, req.headers['x-restomenum-signature'], {
-      getSecret: (tenantId, environment) => installStore.find(tenantId, environment)?.webhookSecret,
-    });
+    let envelope;
+    try {
+      envelope = await verifyAndParseWebhook(rawBody, req.headers['x-restomenum-signature'], {
+        getSecret: (tenantId, environment) => installStore.find(tenantId, environment)?.webhookSecret,
+      });
+    } catch (error) {
+      // SDK 6.0.0+: imza GEÇERLİ ama olay verisi bozuk (gönderici hatası) → 400, imza hatasıyla karıştırma.
+      // Ada göre bakılır: örnek npm'deki 5.0.0 ile de çalışsın (o sürümde bu sınıf yok, hata da fırlamaz).
+      if (error?.name !== 'WebhookPayloadError') throw error;
+      console.error(`  geçersiz olay verisi (event ${error.envelope?.id}): ${error.message}`);
+      return sendJson(res, 400, { error: 'invalid_payload' });
+    }
     if (!envelope) return sendJson(res, 401, { error: 'invalid_signature' });
 
     // envelope.environment ('sandbox' | 'production') İMZALI gövdeden gelir — test mağazası teslimini

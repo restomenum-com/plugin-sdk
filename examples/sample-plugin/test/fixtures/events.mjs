@@ -30,7 +30,7 @@ const amounts = (base, discount, vatRate, { options = 0, extra = 0, timer = 0 } 
 
 // product.* — created/updated/deleted AYNI 'data' şekli; yalnız type farklı.
 const productData = {
-  id: '3b5d-f6d0', title: 'Menemen', category: 'a0-62', price: 19, tax: 0, active: true,
+  id: '3b5d-f6d0', title: 'Menemen', menuDescription: '', category: 'a0-62', price: 19, tax: 0, active: true,
   image: 'https://cdn.example/products/original.jpeg', barcode: '', barcodeType: 'Product', stock: 59,
   languages: { US: { title: 'Menemen', description: '' } },
   options: [{ id: 1780871104983, title: '', min: 0, max: 99, multiple: true, choices: [

@@ -2,7 +2,7 @@
 // Alanlar v3 `delivery/deliveryHealth.js` notifyExhausted ile aynıdır.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDeliveryExhaustedPayload, LIFECYCLE_TYPES, isLifecycleType } from '../dist/index.js';
+import { parseDeliveryExhaustedPayload, LIFECYCLE_TYPES, isLifecycleType } from '../../dist/index.js';
 
 const SAMPLE = {
   deliveryId: 'evt_3c81d0aa_plg_7f12',

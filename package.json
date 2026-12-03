@@ -1,6 +1,6 @@
 {
   "name": "@restomenum/plugin-sdk",
-  "version": "4.3.0",
+  "version": "6.0.0",
   "description": "Restomenum eklenti platformu için resmi geliştirici SDK'sı — webhook imza doğrulama, OAuth token exchange, Callback API istemcisi, event/scope katalogu, tipler.",
   "type": "module",
   "engines": {
@@ -22,7 +22,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "npm run build && node --test test/*.test.mjs",
+    "test": "npm run build && node --test test/*/*.test.mjs",
     "prepublishOnly": "npm run build"
   },
   "keywords": [

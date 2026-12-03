@@ -13,6 +13,11 @@
 /** Passthrough'da ASLA taşınmayan anahtarlar (prototip kirletme vektörleri). */
 const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(['__proto__', 'constructor', 'prototype']);
 
+/** Düz nesne mi (dizi ve `null` değil) — eşleyicilerin ortak denetimi. */
+export function isRecord(raw: unknown): raw is Record<string, unknown> {
+  return typeof raw === 'object' && raw !== null && !Array.isArray(raw);
+}
+
 /**
  * `source`'taki **tanınmayan** üst-seviye alanları düz bir nesneye kopyalar.
  *

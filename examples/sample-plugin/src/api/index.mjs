@@ -26,6 +26,7 @@ import { listProducts } from './products/listProducts.mjs';
 import { getProduct } from './products/getProduct.mjs';
 import { createProduct } from './products/createProduct.mjs';
 import { updateProduct } from './products/updateProduct.mjs';
+import { updateTranslations } from './products/updateTranslations.mjs';
 import { deleteProduct } from './products/deleteProduct.mjs';
 
 import { listCategories } from './categories/listCategories.mjs';
@@ -70,7 +71,7 @@ export const api = {
   tables: { listOpenTables, getTable, getTableLayout, createTable, openTableFromLayout, updateTablePayments },
   lines: { addLines, setLineQuantity, removeLines, quantitySteps, retryPending }, // client, 'packet'|'table', id, …
   saleLock: { lockAfterDocument, unlockDocument }, // client, 'packet'|'table', { id, uuid }, documentNo, …
-  products: { listProducts, getProduct, createProduct, updateProduct, deleteProduct },
+  products: { listProducts, getProduct, createProduct, updateProduct, deleteProduct, updateTranslations },
   categories: { listCategories, getCategory, createCategory, updateCategory, deleteCategory },
   paymentMethods: { listPaymentMethods, createPaymentMethod, updatePaymentMethod, deletePaymentMethod },
   ingredients: { listIngredients, createIngredient, updateIngredient, deleteIngredient },

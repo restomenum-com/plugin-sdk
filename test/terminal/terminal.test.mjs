@@ -8,7 +8,7 @@ import {
   parseTerminal, parseTerminalList, parseDeclaredCapabilities, parseTerminalEnrolledPayload,
   isTerminalCapability, TERMINAL_CAPABILITIES, isMappableOp, MAPPABLE_OPS,
   RestomenumClient, ApiError,
-} from '../dist/index.js';
+} from '../../dist/index.js';
 
 // Gerçek 200'den (kurulum anahtarıyla yakalanmış) — alan alan aynısı.
 const MEASURED = {

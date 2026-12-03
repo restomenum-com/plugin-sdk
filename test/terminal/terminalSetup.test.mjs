@@ -2,7 +2,7 @@
 // Şekil v3 api/terminalSettingsApi.js terminalsSetup ile aynıdır (koddan çıkarıldı, canlı yanıt değil).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RestomenumClient, ApiError, parseTerminalSetupResult } from '../dist/index.js';
+import { RestomenumClient, ApiError, parseTerminalSetupResult } from '../../dist/index.js';
 
 const DATA = {
   terminal: {

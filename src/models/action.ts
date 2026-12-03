@@ -1,5 +1,6 @@
 // Senkron aksiyon/hook isteği + yanıt sözleşmesi.
 import type { Environment } from '../config.js';
+import type { RequestActor } from './identity/requestActor.js';
 
 export interface ActionRequest {
   id: string;
@@ -13,7 +14,7 @@ export interface ActionRequest {
   environment?: Environment;
   slot?: string;
   target: { type?: string; id: string };
-  actor: { userId?: string; role?: string };
+  actor: RequestActor;
   /**
    * ⚠️ **OPSİYONEL — FALLBACK ZORUNLU.** Çağıranın **arayüz dili** (işletme ayarı değil: metni
    * OKUYACAK kişinin gördüğü dil). BCP-47 birincil alt-etiketi, küçük harf — `"de"`, `"tr"`, `"en"`.

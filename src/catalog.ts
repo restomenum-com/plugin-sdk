@@ -122,6 +122,12 @@ export const SCOPES = [
   'terminals:write',
   'products:read',
   'products:write',
+  // Ürünün çoklu dil metinleri (products/update-translations) — sahiplik aranmaz, yalnız languages. ✅ teyitli — firebase c5dd82c20
+  'translations:write',
+  // Ürün ve kategori görseli ({products|categories}/set-image·remove-image) — sahiplik aranmaz, yalnız image. firebase d5892c4e9
+  'catalog_images:write',
+  // Ürün ve kategori gizleme ayarları ({products|categories}/set-visibility) — sahiplik aranmaz, yalnız hiddenOnQrMenu/hiddenOnWebStore. firebase 876a90b3a
+  'catalog_visibility:write',
   'packets:status',
   'payment_methods:read',
   'payment_methods:write',

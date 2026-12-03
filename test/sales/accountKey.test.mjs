@@ -3,7 +3,7 @@
 // içinde biçim değiştirir → aynı masanın mali kayıtları ÜÇ AYRI anahtara dağıldı (sahada ölçüldü).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountKey } from '../dist/index.js';
+import { accountKey } from '../../dist/index.js';
 
 const UUID = '23fc6395-0000-0000-0000-00000007421cee';
 

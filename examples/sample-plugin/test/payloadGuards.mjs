@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lockAfterDocument } from '../src/api/saleLock/saleLock.mjs';
+import { updateTranslations } from '../src/api/products/updateTranslations.mjs';
 import { onSaleUnlocked } from '../src/events/sales/saleUnlocked.mjs';
 import { onDeliveryExhausted } from '../src/events/lifecycle/delivery/deliveryExhausted.mjs';
 import { readPayload } from '../src/lib/readPayload.mjs';
@@ -63,4 +64,29 @@ test('delivery.exhausted: geçerli gövde yazılır, bozuk gövde işlenmez', as
 test('readPayload: TypeError dışındaki hata yutulmaz', () => {
   const boom = () => { throw new RangeError('beklenmeyen'); };
   assert.throws(() => readPayload(boom, fixture('sale.unlocked')), RangeError);
+});
+
+test('çeviri: kayıtlı metin yeniden yazılmaz (başlık kırpılır, açıklama kırpılmaz); null yalnız var olan dili siler', async () => {
+  const writes = [];
+  // Ürünü okumaz (products:read gerekmez): okuma denenirse test düşer.
+  const client = {
+    products: {
+      get: async () => { throw new Error('products.get çağrılmamalı'); },
+      updateTranslations: async (body) => (writes.push(body), body),
+    },
+  };
+  const current = { US: { title: 'Tea', description: 'Hot ' } };
+  const send = (languages) => updateTranslations(client, { id: 'p1', languages, current });
+  assert.equal(await send({ US: { title: ' Tea ', description: 'Hot ' }, FR: null }), null);
+  assert.equal(writes.length, 0);
+  await send({ US: { title: ' Tea ', description: 'Hot' }, DE: { title: ' Tee ' } });
+  await send({ US: null });
+  assert.deepEqual(writes.map((w) => w.languages), [{ US: { description: 'Hot' }, DE: { title: 'Tee' } }, { US: null }]);
+});
+
+test('çeviri: kayıtlı çeviri verilmezse karşılaştırmadan doğrudan yazar (yalnız translations:write)', async () => {
+  const writes = [];
+  const client = { products: { updateTranslations: async (body) => (writes.push(body), body) } };
+  await updateTranslations(client, { id: 'p1', languages: { US: { title: 'Tea' } } });
+  assert.deepEqual(writes, [{ id: 'p1', languages: { US: { title: 'Tea' } } }]);
 });

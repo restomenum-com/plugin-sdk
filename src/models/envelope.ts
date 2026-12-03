@@ -3,7 +3,9 @@ import type { Environment } from '../config.js';
 import type { EventPayloadMap } from './eventPayloads.js';
 import type { Actor, ActorRole, ActorType, Origin } from './event.js';
 import { ACTOR_ROLES, ACTOR_TYPES } from './event.js';
-import { passthroughUnknown } from './passthrough.js';
+import { isRecord, passthroughUnknown } from './passthrough.js';
+import { parseProduct } from './product.js';
+import { WebhookPayloadError } from '../errors.js';
 
 export interface WebhookEnvelope<T = unknown> {
   /** Idempotency anahtarı (retry'da sabit). */
@@ -155,8 +157,26 @@ const KNOWN_ENVELOPE_KEYS: ReadonlySet<string> = new Set([
   'environment', 'actor', 'origin', 'sequence', 'sequenceScope',
 ]);
 
+/** Verisi `Product` olan olaylar (kesin liste — ileride eklenecek başka `product.*` olayı olduğu gibi taşınır). */
+const PRODUCT_EVENT_TYPES: ReadonlySet<string> = new Set(['product.created', 'product.updated', 'product.deleted']);
+
 /**
- * Ham gövdeyi doğrula + zarfa çevir. Geçersizse Error fırlatır (sınırda yakala).
+ * Olay verisi `data`: türü belli olanlar istemci yanıtıyla AYNI eşleyiciden geçer (§18.4) — tür ile çalışma anındaki
+ * değer aynı olsun (ör. ürün olayında seçim kimliği `products.get`'teki gibi metin). Ürün olayında mağaza yalnız iki
+ * şekil gönderir: boş `{}` (ürün verisi izni yok) ya da kimliği dolu ürün. Boş veri olduğu gibi kalır; dolu veri
+ * eşleyiciden geçer. Kimliği bozuk ya da nesne olmayan veri mağaza hatasıdır → eşleyici fırlatır, parseEnvelope
+ * bunu {@link WebhookPayloadError} olarak bildirir (yanlış türle sessizce teslim edilmez).
+ */
+function parseEventData(type: string, data: unknown): unknown {
+  if (data === undefined || data === null) return {};
+  if (!PRODUCT_EVENT_TYPES.has(type)) return data;
+  if (!isRecord(data)) throw new Error(`${type}: veri nesne değil`);
+  return Object.keys(data).length === 0 ? data : parseProduct(data);
+}
+
+/**
+ * Ham gövdeyi doğrula + zarfa çevir. Zarf geçersizse Error, zarf geçerli ama olay verisi sözleşmeye uymuyorsa
+ * {@link WebhookPayloadError} fırlatır (sınırda yakala; ikisini ayır).
  * NOT: İmza doğrulaması AYRI yapılır (verifyWebhookSignature) — bu yalnız şekil doğrular.
  *
  * **İleriye dönük uyum:** tanınan alanlar ({@link KNOWN_ENVELOPE_KEYS}) doğrulanıp normalize edilir;
@@ -178,16 +198,17 @@ export function parseEnvelope<T = unknown>(rawBody: string): WebhookEnvelope<T> 
   const e = obj as Record<string, unknown>;
   if (typeof e.id !== 'string') throw new Error('missing_id');
   if (typeof e.tenantId !== 'string') throw new Error('missing_tenantId');
-  return {
+  const type = typeof e.type === 'string' ? e.type : '';
+  const envelope: WebhookEnvelope<unknown> = {
     // Önce TANINMAYANLAR (ileriye dönük alanlar), sonra doğrulanmış bilinenler → bilinen bir alanın
     // ham/geçersiz hâli sonucu ASLA ezemez.
     ...passthroughUnknown(e, KNOWN_ENVELOPE_KEYS),
     id: e.id,
-    type: typeof e.type === 'string' ? e.type : '',
+    type,
     version: typeof e.version === 'string' ? e.version : '1',
     tenantId: e.tenantId,
     occurredAt: typeof e.occurredAt === 'number' ? e.occurredAt : 0,
-    data: (e.data ?? {}) as T,
+    data: e.data ?? {},
     // Sıra bilgisi ikisi BİRLİKTE anlamlıdır: numarayı scope'suz taşımak "hangi defterde?" sorusunu
     // cevapsız bırakır ve tek slotlu (yanlış) karşılaştırmayı davet eder → biri eksikse ikisi de düşer.
     ...(typeof e.sequence === 'number' && Number.isFinite(e.sequence) && typeof e.sequenceScope === 'string' && e.sequenceScope
@@ -203,4 +224,12 @@ export function parseEnvelope<T = unknown>(rawBody: string): WebhookEnvelope<T> 
       return origin ? { origin } : {};
     })(),
   };
+  try {
+    envelope.data = parseEventData(type, e.data);
+  } catch (err) {
+    // Zarf geçerli, veri değil: imza hatasından ayrı sınıf (çağıran 400 invalid_payload döner, 401 değil).
+    throw new WebhookPayloadError(`${type}: ${err instanceof Error ? err.message : String(err)}`, envelope);
+  }
+  // Tür parametresi çağıranın daraltmasıdır; veri yukarıda sözleşmesine göre çözüldü (bkz. parseEventData).
+  return envelope as WebhookEnvelope<T>;
 }

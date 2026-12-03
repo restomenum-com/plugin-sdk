@@ -21,10 +21,24 @@ export interface SessionTokenClaims {
   iss: string;
   /** Audience — bu eklentinin pluginId'si (doğrulama ZORUNLU). */
   aud: string;
-  /** Subject — iframe'i açan kullanıcının userId'si. */
-  sub: string;
-  /** Kullanıcı rolü — per-user yetki bununla kurulur. */
-  role: 'manager' | 'staff';
+  /**
+   * Subject — iframe'i açan kullanıcının userId'si. Kullanıcı bilinmiyorsa claim gelmez (mağaza RFC 7519
+   * gereği yazmaz). Yalnız `staffVerified === true` iken doğrulanmış kişidir.
+   */
+  sub?: string;
+  /** Kullanıcı rolü — per-user yetki bununla kurulur. `sub` ile aynı güven kuralına bağlıdır. Yalnız `sub` varken gelir.
+   *  Mağaza ileride yeni rol ekleyebilir; bilinmeyen değer reddedilmez, metin olarak gelir. */
+  role?: 'manager' | 'staff' | (string & {});
+  /**
+   * Sunucunun doğruladığı giriş hesabı (ortak kasa cihazında cihazda açık olan ortak hesap).
+   * Bilinmiyorsa claim gelmez. ✅ teyitli — firebase c945e67cf sessionToken.js mint.
+   */
+  accountId?: string;
+  /**
+   * `true` → `sub` doğrulanmış hesabın kendisi (güvenilir). `false` → `sub` ortak cihazda PIN ile seçildi;
+   * PIN sunucuda doğrulanmaz, `sub`/`role` yalnız bilgi amaçlıdır. Claim yoksa `false` say.
+   */
+  staffVerified?: boolean;
   /** Hangi tenant'ın baktığı (kanonik kimlik). */
   tenantId: string;
   /** Eklenti kimliği (aud ile aynı). */
@@ -78,6 +92,7 @@ export interface VerifySessionOptions {
  *   getSecret: (tenantId, environment) => installStore.find(tenantId, environment)?.webhookSecret,
  * });
  * // claims.tenantId · claims.sub (userId) · claims.role (manager|staff) · claims.environment
+ * // sub/role'e yalnız claims.staffVerified === true iken güven; aksi hâlde güvenilir kimlik claims.accountId
  */
 export async function verifySessionToken(
   token: string | null | undefined,
@@ -121,6 +136,18 @@ export async function verifySessionToken(
   // iat ileri-tarihli olamaz (saat kayması toleransı kadar).
   if (typeof claims.iat === 'number' && claims.iat - now > clockToleranceSec) throw new SessionError('not_yet_valid', 'iat ileri-tarihli');
 
+  // Kimlik alanları: varsa türü doğru olmalı (yoksa eski jeton — kabul). Yanlış tür = bozuk jeton;
+  // `as` dönüşümü çalışma anında denetlemez, bu yüzden sınırda burada bakılır.
+  for (const key of ['sub', 'role', 'accountId'] as const) {
+    if (claims[key] !== undefined && typeof claims[key] !== 'string') {
+      throw new SessionError('malformed', `${key} metin olmalı`);
+    }
+  }
+  if (claims.staffVerified !== undefined && typeof claims.staffVerified !== 'boolean') {
+    throw new SessionError('malformed', 'staffVerified true/false olmalı');
+  }
+
+  // Alanlar yukarıda tek tek denetlendi; kalan claim'ler (bilinmeyenler dahil) olduğu gibi taşınır.
   return claims as unknown as SessionTokenClaims;
 }
 

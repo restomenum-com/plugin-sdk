@@ -26,16 +26,21 @@ export function makeSessionRoute({ installStore, pluginId }) {
       throw error; // beklenmeyen → server 500 (router yakalar)
     }
 
-    // claims GÜVENİLİR: tenantId (hangi tenant) · environment (hangi kurulum) · sub (userId) · role.
-    // Per-user yetkiyi role ile kur; kullanıcı adı/PII için users/get (users:read + consent).
+    // tenantId (hangi tenant) · environment (hangi kurulum) · accountId (sunucunun doğruladığı hesap) imzalı ve güvenilir.
+    // sub (userId) / role ise ortak kasa cihazında PIN ile seçilir, PIN sunucuda doğrulanmaz: onlara yalnız
+    // staffVerified === true iken güven (claim yoksa false say). Kişiye bağlı yetkiyi bu koşulla kur;
+    // kullanıcı adı/PII için users/get (users:read + consent). Ayrıntı: /docs/actor-identity
+    const staffVerified = claims.staffVerified === true;
     console.log(
-      `/api/me: tenant=${claims.tenantId} env=${claims.environment} user=${claims.sub} role=${claims.role}`,
+      `/api/me: tenant=${claims.tenantId} env=${claims.environment} account=${claims.accountId} user=${claims.sub} role=${claims.role} verified=${staffVerified}`,
     );
     return sendJson(res, 200, {
       tenantId: claims.tenantId,
       environment: claims.environment,
-      userId: claims.sub,
-      role: claims.role,
+      accountId: claims.accountId ?? null,
+      userId: claims.sub ?? null,
+      role: claims.role ?? null,
+      staffVerified,
     });
   };
 }

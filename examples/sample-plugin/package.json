@@ -8,7 +8,7 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@restomenum/plugin-sdk": "^4.3.0"
+    "@restomenum/plugin-sdk": "^5.0.0"
   },
   "scripts": {
     "start": "node --env-file=.env src/index.mjs",
@@ -19,6 +19,8 @@
     "test:orders": "node test/smokeOrders.mjs",
     "test:lines": "node --test test/lineFlow.mjs test/lineGuards.mjs",
     "test:payloads": "node --test test/payloadGuards.mjs",
+    "test:webhook": "node --test test/webhookRoute.mjs",
+    "test:session": "node --test test/session/sessionRoute.mjs",
     "test:capability": "node test/capabilityRoute.mjs"
   }
 }

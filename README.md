@@ -49,16 +49,28 @@ app.post('/webhook', express.json({ verify: (req, _r, buf) => { (req as any).raw
 );
 ```
 
+İmza geçersizse middleware `401 invalid_signature` döner. İmza **geçerli** ama olay verisi sözleşmeye
+uymuyorsa (ör. ürün olayında kimlik yok — mağaza hatası) `400 invalid_payload` döner ve kayda yazar (SDK 6.0.0+).
+Bu bir gönderici hatasıdır, senin anahtarın değil: teslim kayıtlarında 400 olarak görünür. Platform 2xx dışı her
+yanıtı yeniden dener, denemeler tükenince `delivery.exhausted` gelir; mağaza düzeltince portaldan yeniden gönder.
+
 ### Tipli event işleme (cast yok)
 
 `verifyAndParseWebhook`'a tip parametresi **vermezsen** ayırt edilebilir birlik döner: `type` ile
 daraltınca `data` otomatik doğru payload tipine iner.
 
 ```ts
-const envelope = await verifyAndParseWebhook(rawBody, sig, {
-  // Kurulum kaydı (tenantId + environment) ile aranır — secret'lar ortam başına AYRIDIR.
-  getSecret: (tenantId, environment) => store.find(tenantId, environment)?.webhookSecret,
-});
+let envelope;
+try {
+  envelope = await verifyAndParseWebhook(rawBody, sig, {
+    // Kurulum kaydı (tenantId + environment) ile aranır — secret'lar ortam başına AYRIDIR.
+    getSecret: (tenantId, environment) => store.find(tenantId, environment)?.webhookSecret,
+  });
+} catch (err) {
+  // SDK 6.0.0+: imza geçerli ama veri bozuk → imza hatasıyla karıştırma.
+  if (err instanceof WebhookPayloadError) return res.status(400).json({ error: 'invalid_payload' });
+  throw err;
+}
 if (!envelope) return res.sendStatus(401);
 
 switch (envelope.type) {
@@ -337,6 +349,23 @@ const client = new RestomenumClient({ apiKey: cred.apiKey, environment: 'product
 const packets = await client.packets.open();
 const packet  = await client.packets.get('packetId');
 const products = await client.products.list();          // { data, truncated?, total? }
+// 5.0.0 (kırıcı): ürünün sayı alanları number | null — eski kayıtta değer yoksa ya da çevrilemiyorsa null (asla uydurma 0).
+// Seçenek/seçim kimliği metin (string | null). product.* olay verisi de aynı eşleyiciden geçer (veri izni yoksa {}).
+const price = products.data[0]?.price;                  // number | null → hesaptan önce null denetle
+// Ürün çevirisi (5.0.0+, scope translations:write): anahtar dil kodu değil ülke kodudur (TRANSLATION_LANGUAGES); null dili siler.
+await client.products.updateTranslations({ id: 'productId', languages: { US: { title: 'Margherita' }, FR: null } });
+// Ürün / kategori görseli (6.0.0+, scope catalog_images:write): sahiplik aranmaz, yalnız görsel yazılır.
+// Dosya Blob olarak verilir (JPEG/PNG/WebP, ≤5 MB, ≤25 MP); istemci multipart formu kendisi kurar. idempotencyKey ZORUNLU:
+// 503 plugin.catalog.image.busy ya da errorClass external/unexpected olan saveFailed sonrası AYNI anahtarla tekrar dene (tekrar yanıtında replayed: true).
+const file = new Blob([await readFile('cheesecake.jpg')], { type: 'image/jpeg' }); // readFile: node:fs/promises
+const { image } = await client.products.setImage({ id: 'productId', idempotencyKey: 'img-productId-v2', image: file });
+await client.categories.removeImage({ id: 'categoryId', idempotencyKey: 'rm-categoryId-1' }); // → { id, image: null }
+// Eski görselin dosyaları 30 gün sonra silinir: adresi saklama, güncel adresi okuma uçlarından ya da olaydan al.
+// QR menü / web mağaza gizleme (6.0.0+, scope catalog_visibility:write): sahiplik aranmaz, yalnız iki ayar yazılır.
+// En az bir ayar gönder; gönderilmeyen korunur. Değer mutlak: tekrar göndermek güvenli, tekrar anahtarı yok.
+await client.products.setVisibility({ id: 'productId', hiddenOnQrMenu: true }); // → { id, hiddenOnQrMenu, hiddenOnWebStore }
+// Okuma (products:read yeter): ürün ve kategoride hiddenOnQrMenu / hiddenOnWebStore. Kategoriyi gizlemek ürünün
+// kendi ayarını değiştirmez → menüde görünürlük için ürünün ve kategorisinin ayarına birlikte bak.
 const customer = await client.customers.get('custId');  // PII consent kuralı sunucuda uygulanır
 
 // Müşteri listesi — cursor pagination (offset YOK):
@@ -644,12 +673,20 @@ try {
     getSecret: (tenantId) => installStore.find(tenantId)?.webhookSecret,
   });
   // claims.tenantId · claims.sub (userId) · claims.role ('manager' | 'staff')
+  // claims.accountId (doğrulanmış hesap) · claims.staffVerified — sub/role'e YALNIZ staffVerified === true iken güven
 } catch (e) {
   if (e instanceof SessionError) res.status(401).json({ error: e.reason }); // malformed | wrong_algorithm | invalid_issuer | audience_mismatch | invalid_signature | expired | not_yet_valid
 }
 ```
 Doğrular: `alg=HS256` (alg-confusion/"none" reddi) · `iss=restomenum` · `aud=pluginId` · HMAC imza (timing-safe) ·
 `exp` ZORUNLU (exp'siz/expired red) · `iat` ileri-tarih reddi. Token kısa ömürlü → **her isteği backend'de** doğrula.
+
+**Kimliğe güven:** ortak kasa cihazında personel PIN ile seçilir ve PIN sunucuda doğrulanmaz. `sub`/`role`'e
+yalnız `staffVerified === true` iken güven; aksi hâlde güvenilir kimlik `accountId`'dir. Buton ve kanca
+gövdesindeki `actor` (`RequestActor`) aynı kuralı taşır.
+`sub` ve `role` isteğe bağlıdır (6.0.0, kırıcı tür değişikliği): kullanıcı bilinmiyorsa claim gelmez, kullanmadan önce varlığını denetle.
+Kimlik alanı yanlış türdeyse (`accountId` metin değil, `staffVerified` true/false değil) `verifySessionToken`
+`SessionError('malformed')` fırlatır.
 Tam örnek: [`examples/sample-plugin`](https://github.com/restomenum-com/plugin-sdk/tree/main/examples/sample-plugin) `/ui` + `/api/me`.
 
 ## Dış link açma (App Bridge `openUrl`)

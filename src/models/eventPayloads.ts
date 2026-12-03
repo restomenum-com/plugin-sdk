@@ -265,9 +265,10 @@ export interface EventPayloadMap {
   /** Henüz gerçek payload yakalanmadı; kardeş packet event'leriyle aynı kaynak modellenir. */
   'packet.cancelled': Packet;
   // katalog
-  'product.created': Product;
-  'product.updated': Product;
-  'product.deleted': Product;
+  // 5.0.0: `parseEnvelope` ürün verisini `parseProduct`'tan geçirir (tür = çalışma anındaki değer); veri izni yoksa `{}`.
+  'product.created': Product | EmptyPayload;
+  'product.updated': Product | EmptyPayload;
+  'product.deleted': Product | EmptyPayload;
   'category.created': Category;
   'category.updated': Category;
   'category.deleted': Category;

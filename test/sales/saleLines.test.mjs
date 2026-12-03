@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {
   RestomenumClient, ApiError, isSaleLineErrorCode, SALE_LINE_ERROR_CODES,
   parseSaleLineResult, parseValidationResult, parseTableUpdateResult,
-} from '../dist/index.js';
+} from '../../dist/index.js';
 
 const BASE = 'https://ornek.test';
 

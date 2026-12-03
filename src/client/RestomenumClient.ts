@@ -17,8 +17,13 @@ import type { TableLockInput, TableUnlockInput, PacketLockInput, PacketUnlockInp
 import { parseSaleLockResult, withMappedSaleLock, parseSaleOperationLockInfo } from '../models/saleLock/saleLock.js';
 import type { ValidationResult } from '../models/validation.js';
 import { parseValidationResult } from '../models/validation.js';
-import type { Product } from '../models/product.js';
+import { parseProduct, parseProductList, type CreateProductInput, type Product, type UpdateProductInput } from '../models/product.js';
+import type { UpdateProductTranslationsInput, UpdateProductTranslationsResult } from '../models/translations/productTranslations.js';
+import { parseUpdateProductTranslationsResult } from '../models/translations/productTranslations.js';
 import type { Category } from '../models/category.js';
+import type { SetCatalogImageInput, RemoveCatalogImageInput, CatalogImageResult } from '../models/catalogImages/catalogImage.js';
+import { parseCatalogVisibilityResult, type CatalogVisibilityResult, type SetCatalogVisibilityInput } from '../models/catalogVisibility/catalogVisibility.js';
+import { parseCatalogImageResult, buildSetImageForm } from '../models/catalogImages/catalogImage.js';
 import type { PaymentMethod } from '../models/paymentMethod.js';
 import type { Ingredient } from '../models/ingredient.js';
 import type { User } from '../models/user.js';
@@ -84,11 +89,13 @@ export class RestomenumClient {
   // ── Düşük seviye istek (tüm gövdeyi parse eder, hata kodlarını ApiError'a çevirir) ──
   async #requestEnvelope(method: string, path: string, body?: unknown): Promise<Record<string, unknown>> {
     const headers: Record<string, string> = { Authorization: `Bearer ${this.#apiKey}` };
-    if (body !== undefined) headers['content-type'] = 'application/json';
+    // Çok parçalı form (görsel yükleme): içerik türünü sınır (boundary) ile fetch kendisi yazar.
+    const isForm = body instanceof FormData;
+    if (body !== undefined && !isForm) headers['content-type'] = 'application/json';
     const res = await this.#fetch(`${this.#base}${path}`, {
       method,
       headers,
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      ...(body !== undefined ? { body: isForm ? body : JSON.stringify(body) } : {}),
     });
     const parsed: unknown = await res.json().catch(() => undefined);
     // Gövde okunamayabilir ya da `null`/dizi/sayı olabilir: alanları okumadan önce nesne olduğu doğrulanır.
@@ -333,11 +340,23 @@ export class RestomenumClient {
 
   // ── Ürünler ──
   readonly products = {
-    list: (): Promise<ListResult<Product>> => this.#requestEnvelope('GET', '/plugin-api/products/list').then((j) => ({ data: (j.data ?? []) as Product[], truncated: j.truncated as boolean | undefined, total: j.total as number | undefined })),
-    get: (id: string): Promise<Product> => this.#get(`/plugin-api/products/get?id=${encodeURIComponent(id)}`),
-    create: (body: unknown): Promise<Product> => this.#post('/plugin-api/products/create', body),
-    update: (body: unknown): Promise<Product> => this.#post('/plugin-api/products/update', body),
+    list: (): Promise<ListResult<Product>> => this.#requestEnvelope('GET', '/plugin-api/products/list').then((j) => ({ data: parseProductList(j.data), truncated: j.truncated as boolean | undefined, total: j.total as number | undefined })),
+    get: (id: string): Promise<Product> => this.#getMapped(`/plugin-api/products/get?id=${encodeURIComponent(id)}`, parseProduct),
+    create: (body: CreateProductInput): Promise<Product> => this.#postMapped('/plugin-api/products/create', body, parseProduct),
+    update: (body: UpdateProductInput): Promise<Product> => this.#postMapped('/plugin-api/products/update', body, parseProduct),
     delete: (body: unknown): Promise<DeleteResult> => this.#post('/plugin-api/products/delete', body),
+    /** Çoklu dil metinleri — sahiplik aranmaz; gönderilmeyen dil korunur. Scope: `translations:write`. */
+    updateTranslations: (body: UpdateProductTranslationsInput): Promise<UpdateProductTranslationsResult> =>
+      this.#postMapped('/plugin-api/products/update-translations', body, parseUpdateProductTranslationsResult),
+    /** Görsel yükle/değiştir (multipart). Sahiplik aranmaz; yalnız görsel yazılır. Scope: `catalog_images:write`. */
+    setImage: (input: SetCatalogImageInput): Promise<CatalogImageResult> =>
+      this.#postMapped('/plugin-api/products/set-image', buildSetImageForm(input), parseCatalogImageResult),
+    /** Görseli kaldır. Görsel yoksa da başarılı. Scope: `catalog_images:write`. */
+    removeImage: (input: RemoveCatalogImageInput): Promise<CatalogImageResult> =>
+      this.#postMapped('/plugin-api/products/remove-image', input, parseCatalogImageResult),
+    /** QR menü / web mağaza gizleme ayarı. Sahiplik aranmaz; yalnız iki ayar yazılır. Scope: `catalog_visibility:write`. */
+    setVisibility: (input: SetCatalogVisibilityInput): Promise<CatalogVisibilityResult> =>
+      this.#postMapped('/plugin-api/products/set-visibility', input, parseCatalogVisibilityResult),
   };
 
   // ── Kategoriler ──
@@ -347,6 +366,15 @@ export class RestomenumClient {
     create: (body: unknown): Promise<Category> => this.#post('/plugin-api/categories/create', body),
     update: (body: unknown): Promise<Category> => this.#post('/plugin-api/categories/update', body),
     delete: (body: unknown): Promise<DeleteResult> => this.#post('/plugin-api/categories/delete', body),
+    /** Görsel yükle/değiştir (multipart). Sahiplik aranmaz; yalnız görsel yazılır. Scope: `catalog_images:write`. */
+    setImage: (input: SetCatalogImageInput): Promise<CatalogImageResult> =>
+      this.#postMapped('/plugin-api/categories/set-image', buildSetImageForm(input), parseCatalogImageResult),
+    /** Görseli kaldır. Görsel yoksa da başarılı. Scope: `catalog_images:write`. */
+    removeImage: (input: RemoveCatalogImageInput): Promise<CatalogImageResult> =>
+      this.#postMapped('/plugin-api/categories/remove-image', input, parseCatalogImageResult),
+    /** QR menü / web mağaza gizleme ayarı. İçindeki ürünlerin ayarını değiştirmez. Scope: `catalog_visibility:write`. */
+    setVisibility: (input: SetCatalogVisibilityInput): Promise<CatalogVisibilityResult> =>
+      this.#postMapped('/plugin-api/categories/set-visibility', input, parseCatalogVisibilityResult),
   };
 
   // ── Ödeme yöntemleri ──

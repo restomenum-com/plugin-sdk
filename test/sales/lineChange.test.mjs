@@ -4,7 +4,7 @@
 // "iptal edildi" okunuyordu (fiskaly ölçümü: "4 adet iptal edildi" yanılgısı).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldReverse } from '../dist/index.js';
+import { shouldReverse } from '../../dist/index.js';
 
 test('removed: izsiz silme storno, devir storno DEĞİL', () => {
   assert.equal(shouldReverse({ op: 'removed', removeReason: 'deleted' }), true);

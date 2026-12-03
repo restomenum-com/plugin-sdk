@@ -1,6 +1,7 @@
 // SDK hata sınıfları — çağıran tek bir hiyerarşiyle yakalayabilir (instanceof RestomenumError).
 import { SALE_OPERATION_LOCKED } from './models/saleLock/saleLock.js';
 import type { SaleOperationLockInfo } from './models/saleLock/saleLock.js';
+import type { WebhookEnvelope } from './models/envelope.js';
 
 export class RestomenumError extends Error {
   constructor(message: string) {
@@ -14,6 +15,20 @@ export class SignatureError extends RestomenumError {
   constructor(message = 'invalid_signature') {
     super(message);
     this.name = 'SignatureError';
+  }
+}
+
+/**
+ * Webhook imzası GEÇERLİ ama olay verisi sözleşmeye uymuyor (ör. ürün olayında kimlik yok). İmza hatasından
+ * ayrıdır: geliştirici sorunu gizli anahtarda değil veride arasın → yanıt `400 invalid_payload` (401 DEĞİL).
+ * `envelope` zarfın doğrulanmış üst alanlarını ve HAM `data`'yı taşır (kayıt/inceleme için; veriye güvenme).
+ */
+export class WebhookPayloadError extends RestomenumError {
+  readonly envelope: WebhookEnvelope<unknown>;
+  constructor(message: string, envelope: WebhookPayloadError['envelope']) {
+    super(message);
+    this.name = 'WebhookPayloadError';
+    this.envelope = envelope;
   }
 }
 
